@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local config and run output (never commit these)
+config.json
+ovpn_files/
+downloaded_files/
+logs/
+debug/
+state/
+*.part
+*.tmp
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
