@@ -1,0 +1,15 @@
+{
+  "listing_url": "https://ipspeed.info/free-openvpn.php",
+  "output_dir": "ovpn_files",
+  "min_delay": 12.0,
+  "jitter": 3.0,
+  "max_retries": 3,
+  "retry_backoff": 6.0,
+  "reconnect_time": 4.0,
+  "challenge_timeout": 45.0,
+  "max_challenge_rounds": 2,
+  "captcha_method": "auto",
+  "limit": 0,
+  "countries": [],
+  "overwrite": false
+}
