@@ -1,0 +1,111 @@
+# IPSpeed `.ovpn` Fetcher (SeleniumBase UC Mode)
+
+IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openvpn.php) পেজ থেকে `.ovpn` ফাইল সংগ্রহ, ভ্যালিডেট ও নির্দিষ্ট ফোল্ডারে সেভ করার একটি ছোট, মডুলার Python প্রজেক্ট।
+
+> **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র‍্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
+
+## ফোল্ডার স্ট্রাকচার
+
+```
+.
+├── main.py                  # CLI এন্ট্রি পয়েন্ট + exit code
+├── config.example.json      # সেটিংসের নমুনা (কপি করে config.json বানান)
+├── requirements.txt
+├── .gitignore
+├── README.md
+└── ovpn_fetcher/
+    ├── config.py            # Settings dataclass, JSON + CLI ওভাররাইড, ভ্যালিডেশন
+    ├── logger.py            # কনসোল + রোটেটিং ফাইল লগ
+    ├── challenge.py         # Cloudflare challenge / 429 / 403 শনাক্তকরণ
+    ├── browser.py           # SeleniumBase UC Mode র‍্যাপার, reconnect, CAPTCHA ক্লিক, in-page fetch
+    ├── parser.py            # লিস্টিং পেজ পার্স করে নিরাপদ .ovpn এন্ট্রি বানানো
+    ├── rate_limit.py        # ১০ সেকেন্ড নিয়ম + jitter + pause
+    ├── state.py             # state/download_state.json (শেষ ডাউনলোড সময় + ফাইল রেকর্ড)
+    ├── downloader.py        # ব্রাউজার fetch (প্রধান) + requests ফলব্যাক
+    ├── validator.py         # .ovpn কনটেন্ট যাচাই + atomic সেভ
+    └── pipeline.py          # পুরো ফ্লো: লিস্ট → ফিল্টার → ডাউনলোড → ভ্যালিডেট → সেভ → সামারি
+```
+
+## সেটআপ
+
+```bash
+# ১) ভার্চুয়াল এনভায়রনমেন্ট
+python -m venv .venv
+# Windows:
+.venv\Scripts\activate
+# Linux / macOS:
+source .venv/bin/activate
+
+# ২) ডিপেন্ডেন্সি
+pip install -r requirements.txt
+
+# ৩) Chrome ও ChromeDriver
+#    SeleniumBase প্রথমবার নিজেই ড্রাইভার নামানোর চেষ্টা করে।
+#    সমস্যা হলে:
+sbase get chromedriver
+#    মেশিনে Chrome না থাকলে:
+sbase get chromium
+#    (অথবা নিজের Chrome/Chromium ইনস্টল করুন)
+#    headless মোডে UC Mode কাজ করে না, তাই ডেস্কটপ (display) দরকার।
+#    সার্ভারে হলে: sudo apt-get install -y xvfb  →  xvfb-run -a python main.py
+
+# ৪) ঐচ্ছিক কনফিগ
+cp config.example.json config.json
+```
+
+## কমান্ড
+
+```bash
+# সব ফাইল (প্রতি ডাউনলোডের মাঝে ১২–১৫ সেকেন্ড)
+python main.py
+
+# প্রথমে শুধু তালিকা দেখুন (কোনো ডাউনলোড নেই)
+python main.py --list-only
+
+# প্রথম ৫টি, শুধু Japan
+python main.py --limit 5 --country Japan
+
+# আউটপুট ফোল্ডার ও গতি বদল
+python main.py --out my_ovpn --min-delay 15 --max-retries 4
+
+# কনফিগ ফাইল ব্যবহার
+python main.py --config my_config.json
+
+# চ্যালেঞ্জ ক্লিক পদ্ধতি নিয়ন্ত্রণ: auto | click | handle | none
+python main.py --captcha-method auto
+
+# বেশি ডিটেইল কনসোল লগ
+python main.py --verbose
+
+# বিদ্যমান ভালো ফাইল মুছে নতুন করে নামানো
+python main.py --overwrite
+```
+
+`--min-delay` ১০-এর কম দিলে প্রোগ্রাম শুরুতেই বন্ধ হয়ে যায় (সাইটের নিয়ম রক্ষার জন্য)।
+
+## কীভাবে কাজ করে
+
+1. **ব্রাউজার ওপেন:** headed Chrome + SeleniumBase `SB(uc=True)` এবং ফিক্সড `locale="en"`। UC মোডে SeleniumBase প্রতি রানে নতুন অস্থায়ী প্রোফাইল ব্যবহার করে (`user_data_dir` UC মোডে উপেক্ষা হয়)। তাই সংকেত ধারাবাহিক রাখা হয় এভাবে: একই সেশনে লিস্টিং ও সব ফাইল ডাউনলোড, কোনো UA ওভাররাইড বা প্রক্সি রোটেশন নেই, ফিক্সড locale, একই reconnect ও ধীর গতি। headless মোড ব্যবহার করা হয় না, কারণ UC মোড তখন ধরা পড়ে।
+2. **লিস্টিং ওপেন:** `sb.uc_open_with_reconnect(url, reconnect_time=4)`। পেজে "Just a moment..." বা `challenge-platform` থাকলে প্রথমে ৬ সেকেন্ড নিজে থেকে ক্লিয়ার হওয়ার অপেক্ষা, তারপর `uc_gui_click_captcha()` (auto হলে ব্যর্থ হলে `uc_gui_handle_captcha()`)। মোট `challenge_timeout` (৪৫ সেকেন্ড) এবং `max_challenge_rounds` (২) বার চেষ্টা হয়। না হলে `debug/` এ স্ক্রিনশট + HTML সেভ করে প্রোগ্রাম থেমে যায় — চ্যালেঞ্জ লুপে পড়ে না।
+3. **পার্সিং:** টেবিলের প্রতিটি `.ovpn` লিংক যাচাই করা হয় — শুধু `https`, অনুমোদিত হোস্ট (`ipspeed.info`), `/ovpn/` প্রিফিক্স, নিরাপদ ফাইলনেম (`IP.ovpn`), ডুপ্লিকেট বাদ।
+4. **ডাউনলোড:** ইতিমধ্যে বৈধ ফাইল থাকলে স্কিপ (অথবা `--overwrite`)। প্রতিবার `RateLimiter.wait()` দিয়ে ১২ সেকেন্ড + ০–৩ সেকেন্ড jitter। প্রধান পদ্ধতি: একই ব্রাউজার ট্যাবে `fetch(url, {credentials:"include"})` — তাই কুকি, TLS ও UA লিস্টিং রিকোয়েস্টের সঙ্গে হুবহু মেলে। ব্যর্থ হলে একই কুকি/UA দিয়ে `requests` ফলব্যাক। `cf-mitigated: challenge` বা চ্যালেঞ্জ HTML ফিরলে লিস্টিং পেজ আবার ক্লিয়ার করে রিট্রাই; `429` এলে `Retry-After`/ব্যাকঅফ মেনে অপেক্ষা।
+5. **ভ্যালিডেশন:** সাইজ সীমা, বাইনারি নয়, UTF-8, HTML/চ্যালেঞ্জ পেজ নয়, `remote` + `dev` + (`client` বা `tls-client`) আছে কি না। `proto`/CA না থাকলে শুধু সতর্কতা। পাস করলে `.part` ফাইলে লিখে `fsync` + `chmod 600` + atomic `os.replace`।
+6. **স্টেট:** `state/download_state.json` এ শেষ ডাউনলোডের সময় ও প্রতিটি ফাইলের sha256/সাইজ/সময় থাকে; রিস্টার্ট করলেও রেট লিমিট ও স্কিপ কাজ করে।
+
+## লগিং ও এরর হ্যান্ডলিং
+
+- কনসোল: INFO। ফাইল: `logs/ovpn_fetcher.log` (ঘুরতে থাকা, প্রতি ফাইল ২MB, ৩টি ব্যাকআপ, DEBUG লেভেল)।
+- কুকি কখনো লগ হয় না।
+- বড় এরর হলে `debug/<সময়>_listing_failed.html` ও `.png` সেভ হয়।
+- প্রতি ফাইলে `max_retries` (ডিফল্ট ৩) বার চেষ্টা, ব্যাকঅফ ৬ → ১২ → ২৪ সেকেন্ড। চ্যালেঞ্জ রিক্লিয়ার আলাদা হিসাব হয়।
+- **Exit code:** `0` সফল · `1` কিছু ফাইল ব্যর্থ · `2` কনফিগ/ব্রাউজার সমস্যা · `3` Cloudflare চ্যালেঞ্জ পাস হয়নি · `4` মাঝপথে থামানো হয়েছে · `130` Ctrl+C।
+
+## সাধারণ সমস্যা
+
+| সমস্যা | কারণ / সমাধান |
+| --- | --- |
+| `ChallengeNotPassed` (exit 3) | IP রেটিং বা চ্যালেঞ্জ কঠিন। কিছুক্ষণ পরে চেষ্টা করুন; `debug/` দেখুন; `--captcha-method handle` চেষ্টা করুন। বারবার দ্রুত চালাবেন না। |
+| `uc_gui_click_captcha` exception | headless মোডে চলে না বা PyAutoGUI নেই। headed display/Xvfb ব্যবহার করুন। |
+| Chrome/driver শুরু হচ্ছে না | Chrome ইনস্টল করুন, `sbase get chromedriver` (দরকার হলে `sbase get chromium`) চালান। |
+| সব ফাইল "HTML/challenge page" | সেশন ক্লিয়ার হয়নি; `--list-only` দিয়ে দেখুন লিস্টিং ঠিক আসছে কি না। |
+| `FileNotFoundError: config.json` | `--config` এ ভুল পাথ; অথবা `cp config.example.json config.json`। |

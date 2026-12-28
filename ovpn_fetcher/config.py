@@ -1,0 +1,190 @@
+"""Configuration loading and command-line parsing."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from dataclasses import dataclass, fields
+from pathlib import Path
+from typing import Any, Sequence
+from urllib.parse import urlsplit
+
+ALLOWED_CAPTCHA_METHODS = ("auto", "click", "handle", "none")
+
+_PATH_FIELDS = {"output_dir", "logs_dir", "debug_dir", "state_file"}
+_TUPLE_FIELDS = {"allowed_hosts", "countries"}
+
+
+@dataclass
+class Settings:
+    """All tunable values for one run."""
+
+    listing_url: str = "https://ipspeed.info/free-openvpn.php"
+    allowed_hosts: tuple[str, ...] = ("ipspeed.info", "www.ipspeed.info")
+    allowed_path_prefix: str = "/ovpn/"
+
+    output_dir: Path = Path("ovpn_files")
+    logs_dir: Path = Path("logs")
+    debug_dir: Path = Path("debug")
+    state_file: Path = Path("state/download_state.json")
+
+    # Rate limiting. IPSpeed allows one download every 10 seconds.
+    min_delay: float = 12.0
+    jitter: float = 3.0
+
+    # Retries for network / HTTP / validation failures.
+    max_retries: int = 3
+    retry_backoff: float = 6.0
+
+    # Browser / Cloudflare challenge handling.
+    reconnect_time: float = 4.0
+    challenge_timeout: float = 45.0
+    max_challenge_rounds: int = 2
+    captcha_method: str = "auto"
+
+    request_timeout: float = 40.0
+    min_file_bytes: int = 80
+    max_file_bytes: int = 262_144
+
+    # Selection.
+    limit: int = 0  # 0 means "all"
+    countries: tuple[str, ...] = ()
+    overwrite: bool = False
+    list_only: bool = False
+    verbose: bool = False
+
+    def validate(self) -> None:
+        """Reject unsafe or contradictory values early."""
+        parts = urlsplit(self.listing_url)
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("listing_url must be an https:// URL")
+        if parts.hostname.lower() not in {h.lower() for h in self.allowed_hosts}:
+            raise ValueError("listing_url host is not in allowed_hosts")
+        if self.min_delay < 10.0:
+            raise ValueError(
+                "min_delay must be at least 10 seconds: IPSpeed allows only one "
+                "download every 10 seconds."
+            )
+        if self.jitter < 0:
+            raise ValueError("jitter must be 0 or greater")
+        if self.max_retries < 0:
+            raise ValueError("max_retries must be 0 or greater")
+        if self.retry_backoff < 0:
+            raise ValueError("retry_backoff must be 0 or greater")
+        if self.reconnect_time < 0:
+            raise ValueError("reconnect_time must be 0 or greater")
+        if self.challenge_timeout <= 0:
+            raise ValueError("challenge_timeout must be greater than 0")
+        if self.max_challenge_rounds < 0:
+            raise ValueError("max_challenge_rounds must be 0 or greater")
+        if self.request_timeout <= 0:
+            raise ValueError("request_timeout must be greater than 0")
+        if self.captcha_method not in ALLOWED_CAPTCHA_METHODS:
+            raise ValueError(
+                f"captcha_method must be one of: {', '.join(ALLOWED_CAPTCHA_METHODS)}"
+            )
+        if self.limit < 0:
+            raise ValueError("limit must be 0 or greater")
+        if self.min_file_bytes <= 0 or self.max_file_bytes <= self.min_file_bytes:
+            raise ValueError("file size limits are not valid")
+        if not self.allowed_path_prefix.startswith("/"):
+            raise ValueError("allowed_path_prefix must start with '/'")
+
+    def ensure_dirs(self) -> None:
+        for directory in (
+            self.output_dir,
+            self.logs_dir,
+            self.debug_dir,
+            self.state_file.parent,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+def _settings_from_dict(raw: dict[str, Any]) -> Settings:
+    known = {f.name for f in fields(Settings)}
+    unknown = sorted(set(raw) - known)
+    if unknown:
+        raise ValueError(f"Unknown config key(s): {', '.join(unknown)}")
+    kwargs: dict[str, Any] = {}
+    for key, value in raw.items():
+        if key in _PATH_FIELDS:
+            kwargs[key] = Path(value)
+        elif key in _TUPLE_FIELDS:
+            if not isinstance(value, (list, tuple)):
+                raise ValueError(f"Config key {key!r} must be a list")
+            kwargs[key] = tuple(str(item) for item in value)
+        else:
+            kwargs[key] = value
+    return Settings(**kwargs)
+
+
+def load_settings(argv: Sequence[str] | None = None) -> Settings:
+    """Read config.json (if present), then apply command-line overrides."""
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--config", default=None)
+    pre_args, _ = pre.parse_known_args(argv)
+
+    if pre_args.config:
+        config_path = Path(pre_args.config)
+        if not config_path.is_file():
+            raise FileNotFoundError(f"Config file not found: {config_path}")
+    else:
+        config_path = Path("config.json")
+
+    if config_path.is_file():
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("Config file must contain a JSON object")
+        settings = _settings_from_dict(raw)
+    else:
+        settings = Settings()
+
+    parser = argparse.ArgumentParser(
+        prog="main.py",
+        description="Download public .ovpn files from IPSpeed with SeleniumBase UC Mode.",
+    )
+    parser.add_argument("--config", default=None, help="Path to a JSON config file.")
+    parser.add_argument("--url", dest="listing_url", default=None, help="Listing page URL.")
+    parser.add_argument("--out", dest="output_dir", default=None, help="Output directory.")
+    parser.add_argument("--limit", type=int, default=None, help="Download at most N files (0 = all).")
+    parser.add_argument(
+        "--country",
+        dest="countries",
+        action="append",
+        default=None,
+        help="Only entries whose country contains this text. Repeatable.",
+    )
+    parser.add_argument("--min-delay", type=float, default=None, help="Seconds between downloads (>= 10).")
+    parser.add_argument("--max-retries", type=int, default=None, help="Retries per file after a failure.")
+    parser.add_argument("--overwrite", action="store_true", default=None, help="Replace valid existing files.")
+    parser.add_argument("--list-only", action="store_true", default=None, help="Print matching entries and exit.")
+    parser.add_argument(
+        "--captcha-method",
+        choices=ALLOWED_CAPTCHA_METHODS,
+        default=None,
+        help="Challenge click method: auto, click, handle, none.",
+    )
+    parser.add_argument("--state-file", dest="state_file", default=None, help="State file path.")
+    parser.add_argument("--verbose", action="store_true", default=None, help="Show debug logs on the console.")
+    args = parser.parse_args(argv)
+
+    for key in (
+        "listing_url",
+        "output_dir",
+        "limit",
+        "min_delay",
+        "max_retries",
+        "overwrite",
+        "list_only",
+        "captcha_method",
+        "state_file",
+        "verbose",
+    ):
+        value = getattr(args, key)
+        if value is not None:
+            setattr(settings, key, Path(value) if key in _PATH_FIELDS else value)
+    if args.countries is not None:
+        settings.countries = tuple(args.countries)
+
+    settings.validate()
+    return settings
