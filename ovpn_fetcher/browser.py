@@ -1,0 +1,334 @@
+"""SeleniumBase UC Mode browser wrapper with challenge handling."""
+
+from __future__ import annotations
+
+import base64
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+from .challenge import PageState, detect_state
+from .config import Settings
+
+# If Cloudflare solves the challenge by itself, it usually takes a few seconds.
+AUTO_PASS_WAIT = 6.0
+# How long to wait for the page to clear after a GUI CAPTCHA click.
+CLICK_RESULT_WAIT = 10.0
+POLL_INTERVAL = 1.0
+# Hard safety limit for the in-browser fetch (protects memory).
+MAX_FETCH_BYTES = 2_000_000
+
+
+class BrowserUnavailable(RuntimeError):
+    """SeleniumBase or Chrome could not be started."""
+
+
+class ChallengeNotPassed(RuntimeError):
+    """The Cloudflare challenge is still active after all allowed attempts."""
+
+    def __init__(self, message: str, probe: "PageProbe | None" = None) -> None:
+        super().__init__(message)
+        self.probe = probe
+
+
+class BrowserFetchError(RuntimeError):
+    """The JavaScript fetch inside the browser failed."""
+
+
+@dataclass
+class PageProbe:
+    state: PageState
+    url: str = ""
+    title: str = ""
+    body: str = ""
+
+
+@dataclass
+class SessionInfo:
+    user_agent: str
+    cookie_header: str = field(repr=False)
+    referer: str
+
+
+@dataclass
+class FetchResult:
+    status: int
+    content: bytes
+    headers: dict[str, str] = field(default_factory=dict)
+    via: str = "browser"
+
+
+class UcBrowser:
+    """Inspectable browser session. Always headed: UC Mode is detectable headless."""
+
+    _FETCH_JS = """
+    var cb = arguments[arguments.length - 1];
+    var url = arguments[0];
+    var maxBytes = %d;
+    fetch(url, {credentials: "include", cache: "no-store", redirect: "follow"})
+      .then(function (res) {
+        return res.arrayBuffer().then(function (buf) {
+          var bytes = new Uint8Array(buf);
+          if (bytes.length > maxBytes) {
+            cb({error: "response too large"});
+            return;
+          }
+          var parts = [];
+          for (var i = 0; i < bytes.length; i += 0x8000) {
+            parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+          }
+          var headers = {};
+          res.headers.forEach(function (value, key) { headers[key] = value; });
+          cb({status: res.status, ok: res.ok, headers: headers,
+              body_b64: btoa(parts.join(""))});
+        });
+      })
+      .catch(function (err) { cb({error: String(err)}); });
+    """ % MAX_FETCH_BYTES
+
+    def __init__(self, settings: Settings, logger: Any) -> None:
+        self.settings = settings
+        self.log = logger
+        self._manager: Any = None
+        self._sb: Any = None
+
+    # ------------------------------------------------------------------ setup
+    def __enter__(self) -> "UcBrowser":
+        try:
+            from seleniumbase import SB
+        except Exception as exc:  # pragma: no cover - depends on environment
+            raise BrowserUnavailable(
+                f"SeleniumBase is not installed or cannot be imported: {exc}"
+            ) from exc
+
+        self.log.info("Starting headed Chrome in SeleniumBase UC Mode")
+        try:
+            # UC Mode starts Chrome with a fresh temporary profile on every run
+            # (SeleniumBase ignores user_data_dir while uc=True). Keep the other
+            # signals consistent instead: fixed locale, no proxy rotation, no
+            # custom User-Agent, and one session for listing and all downloads.
+            # Headed mode is required: UC Mode is detectable when headless.
+            self._manager = SB(uc=True, headless=False, locale="en")
+            self._sb = self._manager.__enter__()
+        except Exception as exc:  # pragma: no cover - depends on environment
+            raise BrowserUnavailable(
+                f"Could not start Chrome in UC Mode: {exc}"
+            ) from exc
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        if self._manager is not None:
+            try:
+                self._manager.__exit__(exc_type, exc, tb)
+            except Exception as close_exc:
+                self.log.warning("Error while closing the browser: %s", close_exc)
+        self._manager = None
+        self._sb = None
+        return False
+
+    # ---------------------------------------------------------- page probing
+    def _probe(self) -> PageProbe:
+        sb = self._sb
+        if sb is None:
+            raise BrowserUnavailable("Browser is not open")
+        body = ""
+        title = ""
+        url = ""
+        try:
+            body = sb.get_page_source() or ""
+        except Exception as exc:
+            self.log.debug("get_page_source failed: %s", exc)
+            return PageProbe(state=PageState.UNKNOWN)
+        try:
+            title = sb.get_title() or ""
+        except Exception:
+            title = ""
+        try:
+            url = sb.get_current_url() or ""
+        except Exception:
+            url = ""
+        state = detect_state(title=title, body=body)
+        return PageProbe(state=state, url=url, title=title, body=body)
+
+    def _poll_until_ok(self, deadline: float) -> PageProbe:
+        probe = self._probe()
+        while probe.state == PageState.CHALLENGE and time.monotonic() < deadline:
+            time.sleep(POLL_INTERVAL)
+            probe = self._probe()
+        return probe
+
+    # ------------------------------------------------------ challenge logic
+    def _captcha_order(self) -> list[str]:
+        method = self.settings.captcha_method
+        if method == "none":
+            return []
+        if method == "auto":
+            # "click" is the classic uc_gui_click_captcha() route.
+            # "handle" (Tab + Space) is the fallback when the click does not work.
+            return ["click", "handle"]
+        return [method]
+
+    def _try_captcha_methods(self, deadline: float) -> PageProbe:
+        sb = self._sb
+        for method in self._captcha_order():
+            if time.monotonic() >= deadline:
+                break
+            method_name = (
+                "uc_gui_click_captcha" if method == "click" else "uc_gui_handle_captcha"
+            )
+            func = getattr(sb, method_name, None)
+            if not callable(func):
+                self.log.warning(
+                    "%s() is not available in this SeleniumBase version.", method_name
+                )
+                continue
+            self.log.info("Challenge detected. Calling %s().", method_name)
+            try:
+                func()
+            except Exception as exc:
+                # Usually: headless mode, missing PyAutoGUI, or no visible CAPTCHA.
+                self.log.warning("%s() failed: %s", method_name, exc)
+                continue
+            probe = self._poll_until_ok(
+                min(deadline, time.monotonic() + CLICK_RESULT_WAIT)
+            )
+            if probe.state != PageState.CHALLENGE:
+                return probe
+            self.log.warning("Still on the challenge page after %s().", method_name)
+        return self._probe()
+
+    def open_listing(self, url: str) -> PageProbe:
+        """Open the listing page with uc_open_with_reconnect and pass the challenge."""
+        sb = self._sb
+        if sb is None:
+            raise BrowserUnavailable("Browser is not open")
+
+        rounds = max(1, self.settings.max_challenge_rounds)
+        last = PageProbe(state=PageState.UNKNOWN)
+
+        for round_no in range(1, rounds + 1):
+            self.log.info("Opening listing page (attempt %d/%d): %s", round_no, rounds, url)
+            try:
+                sb.uc_open_with_reconnect(url, reconnect_time=self.settings.reconnect_time)
+            except Exception as exc:
+                self.log.warning("uc_open_with_reconnect() failed: %s", exc)
+                last = PageProbe(state=PageState.UNKNOWN)
+                time.sleep(2.0)
+                continue
+
+            sb.sleep(1.5)
+            deadline = time.monotonic() + self.settings.challenge_timeout
+
+            # 1) Give Cloudflare a short chance to clear the page by itself.
+            probe = self._poll_until_ok(
+                min(deadline, time.monotonic() + AUTO_PASS_WAIT)
+            )
+
+            # 2) If a clickable challenge is still visible, use the GUI helpers.
+            if probe.state == PageState.CHALLENGE:
+                self.log.warning(
+                    "Cloudflare challenge is visible (title=%r).", probe.title
+                )
+                probe = self._try_captcha_methods(deadline)
+
+            last = probe
+            if probe.state == PageState.OK:
+                self.log.info(
+                    "Listing page is ready. title=%r url=%s", probe.title, probe.url
+                )
+                return probe
+
+            self.log.warning(
+                "Page not ready after attempt %d (state=%s, title=%r).",
+                round_no,
+                probe.state.value,
+                probe.title,
+            )
+
+        self._save_debug(last, "listing_failed")
+        raise ChallengeNotPassed(
+            "Could not get a clean listing page. Last state: "
+            f"{last.state.value}. Nothing was downloaded.",
+            last,
+        )
+
+    # ----------------------------------------------------------- session data
+    def session_info(self) -> SessionInfo:
+        """Copy the browser's current identity for the requests fallback."""
+        sb = self._sb
+        user_agent = ""
+        cookie_header = ""
+        if sb is None:
+            return SessionInfo("", "", self.settings.listing_url)
+        try:
+            user_agent = sb.get_user_agent() or ""
+        except Exception as exc:
+            self.log.warning("Could not read the user agent: %s", exc)
+        try:
+            cookies = sb.get_cookies() or []
+            cookie_header = "; ".join(
+                f"{cookie['name']}={cookie['value']}"
+                for cookie in cookies
+                if cookie.get("name")
+            )
+        except Exception as exc:
+            self.log.warning("Could not read cookies: %s", exc)
+        return SessionInfo(
+            user_agent=user_agent,
+            cookie_header=cookie_header,
+            referer=self.settings.listing_url,
+        )
+
+    # --------------------------------------------------------- in-page fetch
+    def fetch_via_browser(self, url: str) -> FetchResult:
+        """Fetch a file with the page's own fetch() call (browser cookies + TLS)."""
+        sb = self._sb
+        if sb is None:
+            raise BrowserFetchError("Browser is not open")
+        try:
+            sb.driver.set_script_timeout(self.settings.request_timeout + 5)
+        except Exception:
+            pass
+        try:
+            raw = sb.execute_async_script(self._FETCH_JS, url)
+        except Exception as exc:
+            raise BrowserFetchError(f"In-browser fetch failed: {exc}") from exc
+
+        if not isinstance(raw, dict):
+            raise BrowserFetchError("In-browser fetch returned an unexpected value")
+        if raw.get("error"):
+            raise BrowserFetchError(f"In-browser fetch failed: {raw['error']}")
+        try:
+            content = base64.b64decode(raw.get("body_b64") or "")
+        except Exception as exc:
+            raise BrowserFetchError(f"Could not decode the fetch response: {exc}") from exc
+
+        headers = {
+            str(key).lower(): str(value)
+            for key, value in (raw.get("headers") or {}).items()
+        }
+        return FetchResult(
+            status=int(raw.get("status") or 0),
+            content=content,
+            headers=headers,
+            via="browser",
+        )
+
+    # ------------------------------------------------------------ debug info
+    def _save_debug(self, probe: PageProbe, tag: str) -> None:
+        try:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            base = self.settings.debug_dir / f"{stamp}_{tag}"
+            base.parent.mkdir(parents=True, exist_ok=True)
+            base.with_suffix(".html").write_text(
+                probe.body or "", encoding="utf-8", errors="replace"
+            )
+            if self._sb is not None:
+                try:
+                    self._sb.save_screenshot(str(base.with_suffix(".png")))
+                except Exception:
+                    pass
+            self.log.info("Saved debug page: %s.html", base)
+        except Exception as exc:
+            self.log.debug("Could not save debug artifacts: %s", exc)
