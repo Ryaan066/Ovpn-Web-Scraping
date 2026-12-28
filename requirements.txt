@@ -1,3 +1,4 @@
 seleniumbase>=4.28.5,<5.0.0
 requests>=2.31.0
 PyAutoGUI>=0.9.54
+Pillow>=9.0.0

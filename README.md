@@ -104,7 +104,7 @@ python main.py --overwrite
 
 | সমস্যা | কারণ / সমাধান |
 | --- | --- |
-| `ChallengeNotPassed` (exit 3) | IP রেটিং বা চ্যালেঞ্জ কঠিন। কিছুক্ষণ পরে চেষ্টা করুন; `debug/` দেখুন; `--captcha-method handle` চেষ্টা করুন। বারবার দ্রুত চালাবেন না। |
+| `ChallengeNotPassed` (exit 3) | IP রেটিং বা চ্যালেঞ্জ কঠিন। কিছুক্ষণ পরে চেষ্টা করুন; `debug/` দেখুন; `--captcha-method handle` চেষ্টা করুন। বারবার দ্রুত চালাবেন না। ডেটাসেন্টার বা VPN IP-তে Cloudflare Turnstile প্রায়ই ফেল করে; সাধারণ হোম/মোবাইল ইন্টারনেট ও নিজের Chrome ব্যবহার করুন। |
 | `uc_gui_click_captcha` exception | headless মোডে চলে না বা PyAutoGUI নেই। headed display/Xvfb ব্যবহার করুন। |
 | Chrome/driver শুরু হচ্ছে না | Chrome ইনস্টল করুন, `sbase get chromedriver` (দরকার হলে `sbase get chromium`) চালান। |
 | সব ফাইল "HTML/challenge page" | সেশন ক্লিয়ার হয়নি; `--list-only` দিয়ে দেখুন লিস্টিং ঠিক আসছে কি না। |
