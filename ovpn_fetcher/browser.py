@@ -18,6 +18,8 @@ CLICK_RESULT_WAIT = 10.0
 POLL_INTERVAL = 1.0
 # Hard safety limit for the in-browser fetch (protects memory).
 MAX_FETCH_BYTES = 2_000_000
+# Offset from the Turnstile widget's top-left corner to the checkbox center.
+TURNSTILE_CHECKBOX_OFFSET = (15.0, 23.0)
 
 
 class BrowserUnavailable(RuntimeError):
@@ -109,7 +111,9 @@ class UcBrowser:
             # signals consistent instead: fixed locale, no proxy rotation, no
             # custom User-Agent, and one session for listing and all downloads.
             # Headed mode is required: UC Mode is detectable when headless.
-            self._manager = SB(uc=True, headless=False, locale="en")
+            # Use the current display (desktop or a manually started Xvfb) and
+            # do not let SeleniumBase start its own hidden Xvfb server.
+            self._manager = SB(uc=True, headed=True, xvfb=False, locale="en")
             self._sb = self._manager.__enter__()
         except Exception as exc:  # pragma: no cover - depends on environment
             raise BrowserUnavailable(
@@ -198,6 +202,75 @@ class UcBrowser:
             self.log.warning("Still on the challenge page after %s().", method_name)
         return self._probe()
 
+    def _turnstile_rect(self) -> tuple[float, float] | None:
+        """Return the (x, y) viewport position of the Turnstile widget, if any."""
+        sb = self._sb
+        if sb is None:
+            return None
+        js = """
+        var selectors = [
+          '.cf-turnstile-wrapper',
+          '[class*="cf-turnstile"]',
+          'div[style*="display: grid"]',
+          'iframe[src*="challenges.cloudflare.com"]'
+        ];
+        for (var s = 0; s < selectors.length; s++) {
+          var nodes = document.querySelectorAll(selectors[s]);
+          for (var i = 0; i < nodes.length; i++) {
+            var r = nodes[i].getBoundingClientRect();
+            if (r.width >= 180 && r.width <= 1100 && r.height >= 40 && r.height <= 160) {
+              return [r.x, r.y, r.width, r.height];
+            }
+          }
+        }
+        return null;
+        """
+        try:
+            rect = sb.execute_script(js)
+        except Exception as exc:
+            self.log.debug("Could not find the Turnstile widget: %s", exc)
+            return None
+        if not rect or len(rect) != 4:
+            return None
+        return float(rect[0]), float(rect[1])
+
+    def _click_turnstile_checkbox(self) -> bool:
+        """Click the Turnstile checkbox through screen coordinates.
+
+        SeleniumBase clicks a fixed offset that can miss the checkbox on some
+        challenge layouts. This uses the widget rectangle and a smooth mouse
+        click at the checkbox center. It needs a real display (X11 or Xvfb).
+        """
+        sb = self._sb
+        if sb is None:
+            return False
+        rect = self._turnstile_rect()
+        if rect is None:
+            return False
+        try:
+            window = sb.driver.get_window_rect()
+            inner_height = sb.execute_script("return window.innerHeight;")
+            x = float(window["x"]) + rect[0] + TURNSTILE_CHECKBOX_OFFSET[0]
+            y = (
+                float(window["y"])
+                + float(window["height"])
+                - float(inner_height)
+                + rect[1]
+                + TURNSTILE_CHECKBOX_OFFSET[1]
+            )
+            import pyautogui
+
+            pyautogui.moveTo(x, y, duration=0.35)
+            time.sleep(0.1)
+            pyautogui.click()
+        except Exception as exc:
+            self.log.debug("Coordinate-based Turnstile click failed: %s", exc)
+            return False
+        self.log.info(
+            "Clicked the Turnstile checkbox at screen (%.0f, %.0f).", x, y
+        )
+        return True
+
     def open_listing(self, url: str) -> PageProbe:
         """Open the listing page with uc_open_with_reconnect and pass the challenge."""
         sb = self._sb
@@ -231,6 +304,18 @@ class UcBrowser:
                     "Cloudflare challenge is visible (title=%r).", probe.title
                 )
                 probe = self._try_captcha_methods(deadline)
+
+            # 3) Some Turnstile layouts miss the built-in click offset. Try one
+            #    direct click on the checkbox center before giving up.
+            if (
+                probe.state == PageState.CHALLENGE
+                and self.settings.captcha_method in ("auto", "click")
+                and time.monotonic() < deadline
+                and self._click_turnstile_checkbox()
+            ):
+                probe = self._poll_until_ok(
+                    min(deadline, time.monotonic() + CLICK_RESULT_WAIT)
+                )
 
             last = probe
             if probe.state == PageState.OK:
