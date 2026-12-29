@@ -1,4 +1,4 @@
-"""Command-line entry point for the IPSpeed .ovpn fetcher."""
+"""Command-line entry point for the multi-source .ovpn fetcher."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from ovpn_fetcher.browser import BrowserUnavailable, ChallengeNotPassed
 from ovpn_fetcher.config import load_settings
 from ovpn_fetcher.logger import setup_logging
 from ovpn_fetcher.pipeline import Fetcher
+from ovpn_fetcher.sources import SOURCES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -18,9 +19,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 2
 
+    if settings.list_sources:
+        for spec in SOURCES.values():
+            print(f"{spec.key:<18} {spec.status:<9} {spec.label:<18} {spec.description}")
+            if spec.note:
+                print(f"{'':<18} {'':<9} note: {spec.note}")
+        return 0
+
     settings.ensure_dirs()
     log = setup_logging(settings.logs_dir, verbose=settings.verbose)
-    log.info("IPSpeed .ovpn fetcher started. Output directory: %s", settings.output_dir)
+    log.info(
+        "OpenVPN .ovpn fetcher started. Output directory: %s", settings.output_dir
+    )
 
     try:
         summary = Fetcher(settings, log).run()
@@ -44,6 +54,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if settings.list_only:
         return 0
+    if summary.challenge_failed:
+        return 3
     if summary.aborted:
         return 4
     return 0 if summary.failed == 0 else 1

@@ -1,5 +1,8 @@
 {
   "listing_url": "https://ipspeed.info/free-openvpn.php",
+  "sources": ["all"],
+  "include_fallback": false,
+  "source_delay": 1.0,
   "output_dir": "ovpn_files",
   "min_delay": 12.0,
   "jitter": 3.0,
