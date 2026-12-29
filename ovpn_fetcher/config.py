@@ -9,9 +9,9 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
-ALLOWED_CAPTCHA_METHODS = ("auto", "click", "handle", "none")
+ALLOWED_CAPTCHA_METHODS = ("auto", "cf", "click", "handle", "none")
 
-_PATH_FIELDS = {"output_dir", "logs_dir", "debug_dir", "state_file"}
+_PATH_FIELDS = {"output_dir", "logs_dir", "debug_dir", "state_file", "clearance_file"}
 _TUPLE_FIELDS = {"allowed_hosts", "countries"}
 
 
@@ -27,6 +27,7 @@ class Settings:
     logs_dir: Path = Path("logs")
     debug_dir: Path = Path("debug")
     state_file: Path = Path("state/download_state.json")
+    clearance_file: Path = Path("state/clearance.json")
 
     # Rate limiting. IPSpeed allows one download every 10 seconds.
     min_delay: float = 12.0
@@ -41,6 +42,12 @@ class Settings:
     challenge_timeout: float = 45.0
     max_challenge_rounds: int = 2
     captcha_method: str = "auto"
+
+    # Optional proxy. A clean residential IP avoids most Cloudflare challenges.
+    # Format: HOST:PORT or USER:PASS@HOST:PORT (scheme prefix is allowed).
+    proxy: str = ""
+    # Reuse the saved Cloudflare clearance cookies between runs.
+    reuse_cookies: bool = True
 
     request_timeout: float = 40.0
     min_file_bytes: int = 80
@@ -83,6 +90,14 @@ class Settings:
             raise ValueError(
                 f"captcha_method must be one of: {', '.join(ALLOWED_CAPTCHA_METHODS)}"
             )
+        if self.proxy:
+            bare = str(self.proxy).strip()
+            if "://" in bare:
+                bare = bare.split("://", 1)[1]
+            if any(ch.isspace() for ch in bare) or ":" not in bare:
+                raise ValueError(
+                    "proxy must look like HOST:PORT or USER:PASS@HOST:PORT"
+                )
         if self.limit < 0:
             raise ValueError("limit must be 0 or greater")
         if self.min_file_bytes <= 0 or self.max_file_bytes <= self.min_file_bytes:
@@ -96,8 +111,26 @@ class Settings:
             self.logs_dir,
             self.debug_dir,
             self.state_file.parent,
+            self.clearance_file.parent,
         ):
             directory.mkdir(parents=True, exist_ok=True)
+
+
+def normalize_proxy(proxy: str) -> tuple[str, str]:
+    """Split a proxy value into (browser form, requests URL).
+
+    Accepted inputs: ``HOST:PORT``, ``USER:PASS@HOST:PORT``, or the same with
+    an ``http://`` / ``https://`` / ``socks5://`` prefix.
+    SeleniumBase wants the bare form; requests wants a scheme.
+    """
+    raw = (proxy or "").strip()
+    if not raw:
+        return "", ""
+    scheme = "http"
+    if "://" in raw:
+        scheme, raw = raw.split("://", 1)
+    raw = raw.rstrip("/")
+    return raw, f"{scheme}://{raw}"
 
 
 def _settings_from_dict(raw: dict[str, Any]) -> Settings:
@@ -162,7 +195,19 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         "--captcha-method",
         choices=ALLOWED_CAPTCHA_METHODS,
         default=None,
-        help="Challenge click method: auto, click, handle, none.",
+        help="Challenge click method: auto, cf, click, handle, none.",
+    )
+    parser.add_argument(
+        "--proxy",
+        default=None,
+        help="Optional proxy, e.g. HOST:PORT or USER:PASS@HOST:PORT.",
+    )
+    parser.add_argument(
+        "--fresh",
+        dest="reuse_cookies",
+        action="store_false",
+        default=None,
+        help="Ignore saved Cloudflare clearance cookies and start clean.",
     )
     parser.add_argument("--state-file", dest="state_file", default=None, help="State file path.")
     parser.add_argument("--verbose", action="store_true", default=None, help="Show debug logs on the console.")
@@ -177,6 +222,8 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         "overwrite",
         "list_only",
         "captcha_method",
+        "proxy",
+        "reuse_cookies",
         "state_file",
         "verbose",
     ):

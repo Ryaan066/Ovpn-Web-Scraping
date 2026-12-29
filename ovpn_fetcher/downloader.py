@@ -13,7 +13,7 @@ import requests
 
 from .browser import BrowserFetchError, FetchResult, SessionInfo, UcBrowser
 from .challenge import PageState, detect_state
-from .config import Settings
+from .config import Settings, normalize_proxy
 
 
 class DownloadError(RuntimeError):
@@ -43,6 +43,10 @@ class Downloader:
         self._browser = browser
         self._session = session
         self._http = requests.Session()
+        _, proxy_url = normalize_proxy(settings.proxy)
+        self._proxies = (
+            {"http": proxy_url, "https": proxy_url} if proxy_url else None
+        )
         self.update_session(session)
 
     def update_session(self, session: SessionInfo) -> None:
@@ -80,6 +84,7 @@ class Downloader:
                 url,
                 timeout=self._settings.request_timeout,
                 allow_redirects=True,
+                proxies=self._proxies,
             )
         except requests.RequestException as exc:
             raise DownloadError(f"Network error: {exc}") from exc

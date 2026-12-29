@@ -71,8 +71,14 @@ python main.py --out my_ovpn --min-delay 15 --max-retries 4
 # কনফিগ ফাইল ব্যবহার
 python main.py --config my_config.json
 
-# চ্যালেঞ্জ ক্লিক পদ্ধতি নিয়ন্ত্রণ: auto | click | handle | none
+# চ্যালেঞ্জ ক্লিক পদ্ধতি নিয়ন্ত্রণ: auto | cf | click | handle | none
 python main.py --captcha-method auto
+
+# পরিষ্কার IP দরকার হলে প্রক্সি ব্যবহার (HOST:PORT বা USER:PASS@HOST:PORT)
+python main.py --proxy 1.2.3.4:8080
+
+# সেভ করা Cloudflare কুকি উপেক্ষা করে নতুন সেশন শুরু
+python main.py --fresh
 
 # বেশি ডিটেইল কনসোল লগ
 python main.py --verbose
@@ -85,8 +91,8 @@ python main.py --overwrite
 
 ## কীভাবে কাজ করে
 
-1. **ব্রাউজার ওপেন:** headed Chrome + SeleniumBase `SB(uc=True)` এবং ফিক্সড `locale="en"`। UC মোডে SeleniumBase প্রতি রানে নতুন অস্থায়ী প্রোফাইল ব্যবহার করে (`user_data_dir` UC মোডে উপেক্ষা হয়)। তাই সংকেত ধারাবাহিক রাখা হয় এভাবে: একই সেশনে লিস্টিং ও সব ফাইল ডাউনলোড, কোনো UA ওভাররাইড বা প্রক্সি রোটেশন নেই, ফিক্সড locale, একই reconnect ও ধীর গতি। headless মোড ব্যবহার করা হয় না, কারণ UC মোড তখন ধরা পড়ে।
-2. **লিস্টিং ওপেন:** `sb.uc_open_with_reconnect(url, reconnect_time=4)`। পেজে "Just a moment..." বা `challenge-platform` থাকলে প্রথমে ৬ সেকেন্ড নিজে থেকে ক্লিয়ার হওয়ার অপেক্ষা, তারপর `uc_gui_click_captcha()` (auto হলে ব্যর্থ হলে `uc_gui_handle_captcha()`)। মোট `challenge_timeout` (৪৫ সেকেন্ড) এবং `max_challenge_rounds` (২) বার চেষ্টা হয়। না হলে `debug/` এ স্ক্রিনশট + HTML সেভ করে প্রোগ্রাম থেমে যায় — চ্যালেঞ্জ লুপে পড়ে না।
+1. **ব্রাউজার ওপেন:** headed Chrome + SeleniumBase `SB(uc=True)` এবং ফিক্সড `locale="en"`। UC মোডে SeleniumBase প্রতি রানে নতুন অস্থায়ী প্রোফাইল ব্যবহার করে (`user_data_dir` UC মোডে উপেক্ষা হয়)। তাই সংকেত ধারাবাহিক রাখা হয় এভাবে: একই সেশনে লিস্টিং ও সব ফাইল ডাউনলোড, কোনো UA ওভাররাইড নেই, ফিক্সড locale, একই reconnect ও ধীর গতি; চাইলে `--proxy`। headless মোড ব্যবহার করা হয় না, কারণ UC মোড তখন ধরা পড়ে।
+2. **লিস্টিং ওপেন:** প্রথমে `state/clearance.json`-এ সেভ করা Cloudflare কুকি (cf_clearance) ব্রাউজারে বসানো হয়। কুকি কাজ করলে চ্যালেঞ্জ আসেই না। তারপর `sb.uc_open_with_reconnect(url, reconnect_time=4)`। পেজে "Just a moment..." বা `challenge-platform` থাকলে প্রথমে ১০ সেকেন্ড নিজে থেকে ক্লিয়ার হওয়ার অপেক্ষা, তারপর `uc_gui_click_cf()` (Turnstile চেকবক্সে সরাসরি ক্লিক) → কাজ না হলে `uc_gui_click_captcha()` → তারপর `uc_gui_handle_captcha()`। ক্লিকের পর পেজে "Verifying you are human" থাকলে আর ক্লিক না করে অপেক্ষা করা হয়। মোট `challenge_timeout` (৪৫ সেকেন্ড)। এক রাউন্ড ব্যর্থ হলে ব্রাউজার বন্ধ করে নতুন প্রোফাইলে আবার চেষ্টা হয় (`max_challenge_rounds` = ২)। তাও না হলে পুরোনো কুকি মুছে `debug/` এ স্ক্রিনশট + HTML সেভ করে প্রোগ্রাম থেমে যায় — চ্যালেঞ্জ লুপে পড়ে না। সফল হলে কুকি আবার সেভ হয়, যাতে পরের রানে চ্যালেঞ্জ এড়ানো যায়।
 3. **পার্সিং:** টেবিলের প্রতিটি `.ovpn` লিংক যাচাই করা হয় — শুধু `https`, অনুমোদিত হোস্ট (`ipspeed.info`), `/ovpn/` প্রিফিক্স, নিরাপদ ফাইলনেম (`IP.ovpn`), ডুপ্লিকেট বাদ।
 4. **ডাউনলোড:** ইতিমধ্যে বৈধ ফাইল থাকলে স্কিপ (অথবা `--overwrite`)। প্রতিবার `RateLimiter.wait()` দিয়ে ১২ সেকেন্ড + ০–৩ সেকেন্ড jitter। প্রধান পদ্ধতি: একই ব্রাউজার ট্যাবে `fetch(url, {credentials:"include"})` — তাই কুকি, TLS ও UA লিস্টিং রিকোয়েস্টের সঙ্গে হুবহু মেলে। ব্যর্থ হলে একই কুকি/UA দিয়ে `requests` ফলব্যাক। `cf-mitigated: challenge` বা চ্যালেঞ্জ HTML ফিরলে লিস্টিং পেজ আবার ক্লিয়ার করে রিট্রাই; `429` এলে `Retry-After`/ব্যাকঅফ মেনে অপেক্ষা।
 5. **ভ্যালিডেশন:** সাইজ সীমা, বাইনারি নয়, UTF-8, HTML/চ্যালেঞ্জ পেজ নয়, `remote` + `dev` + (`client` বা `tls-client`) আছে কি না। `proto`/CA না থাকলে শুধু সতর্কতা। পাস করলে `.part` ফাইলে লিখে `fsync` + `chmod 600` + atomic `os.replace`।
@@ -104,7 +110,7 @@ python main.py --overwrite
 
 | সমস্যা | কারণ / সমাধান |
 | --- | --- |
-| `ChallengeNotPassed` (exit 3) | IP রেটিং বা চ্যালেঞ্জ কঠিন। কিছুক্ষণ পরে চেষ্টা করুন; `debug/` দেখুন; `--captcha-method handle` চেষ্টা করুন। বারবার দ্রুত চালাবেন না। ডেটাসেন্টার বা VPN IP-তে Cloudflare Turnstile প্রায়ই ফেল করে; সাধারণ হোম/মোবাইল ইন্টারনেট ও নিজের Chrome ব্যবহার করুন। |
+| `ChallengeNotPassed` (exit 3) | IP রেটিং বা চ্যালেঞ্জ কঠিন। কিছুক্ষণ পরে চেষ্টা করুন; `debug/` দেখুন; `--captcha-method handle` চেষ্টা করুন। বারবার দ্রুত চালাবেন না। ডেটাসেন্টার বা VPN IP-তে Cloudflare Turnstile প্রায়ই ফেল করে; সাধারণ হোম/মোবাইল ইন্টারনেট ব্যবহার করুন অথবা `--proxy` দিয়ে পরিষ্কার residential IP দিন (যেমন Novada residential proxy)। |
 | `uc_gui_click_captcha` exception | headless মোডে চলে না বা PyAutoGUI নেই। headed display/Xvfb ব্যবহার করুন। |
 | Chrome/driver শুরু হচ্ছে না | Chrome ইনস্টল করুন, `sbase get chromedriver` (দরকার হলে `sbase get chromium`) চালান। |
 | সব ফাইল "HTML/challenge page" | সেশন ক্লিয়ার হয়নি; `--list-only` দিয়ে দেখুন লিস্টিং ঠিক আসছে কি না। |

@@ -31,7 +31,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         log.error("%s", exc)
         log.error(
             "The challenge was not passed. Do not loop or retry quickly. "
-            "Check debug/ artifacts and try again later."
+            "Check debug/ artifacts, try again later, or use a clean IP "
+            "(for example --proxy HOST:PORT or a home/mobile connection)."
         )
         return 3
     except KeyboardInterrupt:

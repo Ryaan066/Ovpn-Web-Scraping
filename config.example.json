@@ -9,6 +9,8 @@
   "challenge_timeout": 45.0,
   "max_challenge_rounds": 2,
   "captcha_method": "auto",
+  "proxy": "",
+  "reuse_cookies": true,
   "limit": 0,
   "countries": [],
   "overwrite": false
