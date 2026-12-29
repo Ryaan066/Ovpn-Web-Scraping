@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import requests
+
 from .browser import ChallengeNotPassed, UcBrowser
-from .config import Settings
+from .challenge import PageState, detect_state
+from .config import Settings, normalize_proxy
 from .downloader import (
     ChallengeDetected,
     Downloader,
@@ -19,6 +23,14 @@ from .downloader import (
 )
 from .parser import OvpnEntry, parse_listing, select_entries
 from .rate_limit import RateLimiter
+from .sources import (
+    USER_AGENT,
+    SourceEntry,
+    SourceSpec,
+    collect_entries,
+    resolve_sources,
+    select_source_entries,
+)
 from .state import StateStore
 from .validator import save_ovpn, validate_ovpn
 
@@ -32,11 +44,19 @@ class RunSummary:
     failed: int = 0
     remaining: int = 0
     aborted: bool = False
+    challenge_failed: bool = False
     failures: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _consume(remaining: int, used: int) -> int:
+    """Reduce a global limit (0 means unlimited)."""
+    if not remaining:
+        return 0
+    return max(0, remaining - used)
 
 
 class Fetcher:
@@ -51,6 +71,282 @@ class Fetcher:
 
         state_store = StateStore(settings.state_file)
         state = state_store.load()
+        selected_sources = resolve_sources(settings.sources, settings.include_fallback)
+        self.log.info(
+            "Selected source(s): %s",
+            ", ".join(f"{spec.key} ({spec.status})" for spec in selected_sources),
+        )
+        remaining = settings.limit
+
+        # Plain HTTPS sources first: they do not need a browser.
+        for spec in selected_sources:
+            if spec.kind == "ipspeed":
+                continue
+            remaining = self._run_plain_source(
+                spec, summary, state, state_store, remaining
+            )
+
+        # IPSpeed (Cloudflare) last, through the UC Mode browser.
+        ipspeed_spec = next(
+            (spec for spec in selected_sources if spec.kind == "ipspeed"), None
+        )
+        if ipspeed_spec is not None:
+            try:
+                self._run_ipspeed(
+                    ipspeed_spec, summary, state, state_store, remaining
+                )
+            except ChallengeNotPassed:
+                if len(selected_sources) == 1:
+                    raise
+                summary.challenge_failed = True
+                summary.aborted = True
+                self.log.error(
+                    "IPSpeed challenge could not be passed. Other sources already finished."
+                )
+
+        self.log.info(
+            "Run finished: downloaded=%d skipped=%d failed=%d%s",
+            summary.downloaded,
+            summary.skipped,
+            summary.failed,
+            " (aborted early)" if summary.aborted else "",
+        )
+        for filename, reason in summary.failures:
+            self.log.error("Failed: %s - %s", filename, reason)
+        return summary
+
+    # ----------------------------------------------------------- plain HTTPS
+    def _run_plain_source(
+        self,
+        spec: SourceSpec,
+        summary: RunSummary,
+        state: dict[str, Any],
+        state_store: StateStore,
+        remaining: int,
+    ) -> int:
+        settings = self.settings
+        _, proxy_url = normalize_proxy(settings.proxy)
+        token = os.environ.get("GITHUB_TOKEN", "").strip()
+
+        entries = collect_entries(
+            spec,
+            timeout=settings.request_timeout,
+            proxy_url=proxy_url,
+            github_token=token,
+            log=self.log,
+        )
+        summary.listed += len(entries)
+        selected = select_source_entries(entries, settings.countries, remaining)
+        summary.selected += len(selected)
+        self.log.info(
+            "%s: %d .ovpn link(s); %d selected for this run.",
+            spec.label,
+            len(entries),
+            len(selected),
+        )
+
+        if not selected:
+            if entries:
+                self.log.info(
+                    "%s: every entry was filtered out by the country filter or the limit.",
+                    spec.label,
+                )
+            return remaining
+
+        if settings.list_only:
+            for entry in selected:
+                print(
+                    f"{spec.key:<18} {entry.country:<18} "
+                    f"{entry.filename:<36} {entry.url}"
+                )
+            return _consume(remaining, len(selected))
+
+        session = requests.Session()
+        session.headers.update({"User-Agent": USER_AGENT, "Accept": "*/*"})
+        if proxy_url:
+            session.proxies.update({"http": proxy_url, "https": proxy_url})
+        limiter = RateLimiter(
+            settings.source_delay,
+            min(0.5, settings.source_delay * 0.25),
+            (state.get("source_last_ts") or {}).get(spec.key),
+        )
+        try:
+            for entry in selected:
+                self._process_direct_entry(
+                    entry, summary, session, limiter, state, state_store
+                )
+        finally:
+            session.close()
+
+        return _consume(remaining, len(selected))
+
+    def _destination(self, entry: Any) -> Path:
+        """IPSpeed keeps the flat output folder; other sources get subfolders."""
+        base = self.settings.output_dir
+        source = getattr(entry, "source", "ipspeed") or "ipspeed"
+        subdir = getattr(entry, "subdir", "") or ""
+        if source != "ipspeed":
+            base = base / source
+            if subdir:
+                base = base / subdir
+        return base / entry.filename
+
+    def _process_direct_entry(
+        self,
+        entry: SourceEntry,
+        summary: RunSummary,
+        session: requests.Session,
+        limiter: RateLimiter,
+        state: dict[str, Any],
+        state_store: StateStore,
+    ) -> None:
+        settings = self.settings
+        log = self.log
+        destination = self._destination(entry)
+        log.info("[%s] %s (%s)", entry.source, entry.filename, entry.country)
+
+        existing = self._existing_valid_file(destination)
+        if existing is not None and not settings.overwrite:
+            summary.skipped += 1
+            if entry.url not in state["files"]:
+                content = existing.read_bytes()
+                state["files"][entry.url] = {
+                    "filename": entry.filename,
+                    "country": entry.country,
+                    "source": entry.source,
+                    "size": len(content),
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "downloaded_at": None,
+                    "via": "existing",
+                }
+                state_store.save(state)
+            log.info("  Skipped: a valid file already exists at %s", destination)
+            return
+
+        max_attempts = settings.max_retries + 1
+        attempts_used = 0
+        last_error = "unknown error"
+
+        while attempts_used < max_attempts:
+            attempts_used += 1
+            try:
+                if entry.content is not None:
+                    # Profile came embedded in the feed (for example VPNGate).
+                    content = entry.content
+                    via = "embedded"
+                else:
+                    limiter.wait()
+                    state.setdefault("source_last_ts", {})[entry.source] = (
+                        limiter.last_download_ts
+                    )
+                    state_store.save(state)
+                    log.info("  Download attempt %d/%d ...", attempts_used, max_attempts)
+                    response = session.get(
+                        entry.url,
+                        timeout=settings.request_timeout,
+                        allow_redirects=True,
+                    )
+                    headers = {
+                        str(key).lower(): str(value)
+                        for key, value in response.headers.items()
+                    }
+                    preview = response.content[:400_000].decode(
+                        "utf-8", errors="replace"
+                    )
+                    page_state = detect_state(
+                        status=response.status_code, headers=headers, body=preview
+                    )
+                    if page_state == PageState.CHALLENGE:
+                        raise DownloadError(
+                            f"a challenge page was returned (HTTP {response.status_code})"
+                        )
+                    if page_state == PageState.RATE_LIMITED:
+                        wait = 10.0
+                        retry_after = headers.get("retry-after")
+                        if retry_after:
+                            try:
+                                wait = max(1.0, float(retry_after))
+                            except ValueError:
+                                wait = 10.0
+                        raise RateLimitedError(
+                            "HTTP 429 rate limit", retry_after=wait
+                        )
+                    if page_state != PageState.OK:
+                        raise DownloadError(f"HTTP {response.status_code}")
+                    content = response.content
+                    via = "requests"
+
+                validation = validate_ovpn(
+                    content,
+                    min_bytes=settings.min_file_bytes,
+                    max_bytes=settings.max_file_bytes,
+                )
+                if not validation.ok:
+                    raise DownloadError(f"validation failed: {validation.reason}")
+
+                saved = save_ovpn(
+                    content,
+                    destination.parent,
+                    destination.name,
+                    overwrite=True,
+                )
+                digest = hashlib.sha256(content).hexdigest()
+                state["files"][entry.url] = {
+                    "filename": entry.filename,
+                    "country": entry.country,
+                    "source": entry.source,
+                    "size": len(content),
+                    "sha256": digest,
+                    "downloaded_at": _utc_now(),
+                    "via": via,
+                }
+                state_store.save(state)
+                summary.downloaded += 1
+                log.info(
+                    "  Saved %s (%d bytes, sha256=%s, via %s)",
+                    saved,
+                    len(content),
+                    digest[:12],
+                    via,
+                )
+                for warning in validation.warnings:
+                    log.warning("  Note: %s", warning)
+                return
+
+            except RateLimitedError as exc:
+                last_error = str(exc)
+                wait_seconds = min(max(exc.retry_after or settings.retry_backoff, 1.0), 300.0)
+                log.warning(
+                    "  Rate limited (HTTP 429). Waiting %.1f seconds before a retry.",
+                    wait_seconds,
+                )
+                if attempts_used < max_attempts:
+                    limiter.pause(wait_seconds)
+
+            except (DownloadError, requests.RequestException, OSError) as exc:
+                last_error = str(exc)
+                log.warning("  Attempt %d failed: %s", attempts_used, exc)
+                if attempts_used < max_attempts:
+                    backoff = settings.retry_backoff * (2 ** (attempts_used - 1))
+                    log.info("  Retrying after %.1f seconds ...", backoff)
+                    time.sleep(backoff)
+
+        summary.failed += 1
+        summary.failures.append(
+            (f"{entry.source}/{entry.filename}", last_error)
+        )
+        log.error("  Gave up on %s: %s", entry.filename, last_error)
+
+    # --------------------------------------------------------------- IPSpeed
+    def _run_ipspeed(
+        self,
+        spec: SourceSpec,
+        summary: RunSummary,
+        state: dict[str, Any],
+        state_store: StateStore,
+        remaining: int,
+    ) -> None:
+        settings = self.settings
         limiter = RateLimiter(
             settings.min_delay,
             settings.jitter,
@@ -66,13 +362,13 @@ class Fetcher:
                 settings.allowed_hosts,
                 settings.allowed_path_prefix,
             )
-            summary.listed = len(entries)
-            selected = select_entries(entries, settings.countries, settings.limit)
-            summary.selected = len(selected)
+            summary.listed += len(entries)
+            selected = select_entries(entries, settings.countries, remaining)
+            summary.selected += len(selected)
             self.log.info(
-                "Parsed %d .ovpn link(s); %d selected for this run.",
-                summary.listed,
-                summary.selected,
+                "IPSpeed: parsed %d .ovpn link(s); %d selected for this run.",
+                len(entries),
+                len(selected),
             )
 
             if not selected:
@@ -80,15 +376,15 @@ class Fetcher:
                     "No .ovpn entries matched. The page layout may have changed, "
                     "or the country filter is too narrow."
                 )
-                return summary
+                return
 
             if settings.list_only:
                 for entry in selected:
                     print(
-                        f"{entry.index:>3}  {entry.country:<18}  "
-                        f"{entry.filename:<28}  {entry.url}"
+                        f"{'ipspeed':<18} {entry.country:<18} "
+                        f"{entry.filename:<36} {entry.url}"
                     )
-                return summary
+                return
 
             downloader = Downloader(
                 settings, self.log, browser, browser.session_info()
@@ -98,6 +394,7 @@ class Fetcher:
                     self._process_entry(
                         entry,
                         position,
+                        len(selected),
                         summary,
                         browser,
                         downloader,
@@ -106,21 +403,10 @@ class Fetcher:
                         state_store,
                     )
                     if summary.aborted:
-                        summary.remaining = summary.selected - position
+                        summary.remaining += len(selected) - position
                         break
             finally:
                 downloader.close()
-
-        self.log.info(
-            "Run finished: downloaded=%d skipped=%d failed=%d%s",
-            summary.downloaded,
-            summary.skipped,
-            summary.failed,
-            " (aborted early)" if summary.aborted else "",
-        )
-        for filename, reason in summary.failures:
-            self.log.error("Failed: %s - %s", filename, reason)
-        return summary
 
     # -------------------------------------------------------------- helpers
     def _existing_valid_file(self, destination: Path) -> Path | None:
@@ -143,6 +429,7 @@ class Fetcher:
         self,
         entry: OvpnEntry,
         position: int,
+        total: int,
         summary: RunSummary,
         browser: UcBrowser,
         downloader: Downloader,
@@ -152,9 +439,9 @@ class Fetcher:
     ) -> None:
         settings = self.settings
         log = self.log
-        destination = settings.output_dir / entry.filename
+        destination = self._destination(entry)
         log.info(
-            "[%d/%d] %s (%s)", position, summary.selected, entry.filename, entry.country
+            "[%d/%d] %s (%s)", position, total, entry.filename, entry.country
         )
 
         existing = self._existing_valid_file(destination)
@@ -204,7 +491,7 @@ class Fetcher:
                     raise DownloadError(f"validation failed: {validation.reason}")
 
                 saved = save_ovpn(
-                    result.content, settings.output_dir, entry.filename, overwrite=True
+                    result.content, destination.parent, destination.name, overwrite=True
                 )
                 digest = hashlib.sha256(result.content).hexdigest()
                 state["files"][entry.url] = {
