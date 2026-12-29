@@ -690,9 +690,9 @@ def run_end_to_end_checks(
             )
             with state_lock:
                 if ok:
-                    server["q2e_verified"] = True
+                    server["e2e_verified"] = True
                     server["last_verified_unix"] = int(time.time())
-                    group_stats[group_key]["passes"] = 1
+                    group_stats[group_key]["passes"] += 1
                 else:
                     failed_ids.add(server.get("id"))
                     group_stats[group_key]["reasons"].append(f"{server['ip']}:{server['port']}: {detail}")
