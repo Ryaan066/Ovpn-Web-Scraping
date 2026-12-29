@@ -27,6 +27,7 @@ from .sources import (
     USER_AGENT,
     SourceEntry,
     SourceSpec,
+    _make_filename,
     collect_entries,
     resolve_sources,
     select_source_entries,
@@ -124,6 +125,9 @@ class Fetcher:
         state_store: StateStore,
         remaining: int,
     ) -> int:
+        if not getattr(spec, "verify_ssl", True):
+            import urllib3
+            urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
         settings = self.settings
         _, proxy_url = normalize_proxy(settings.proxy)
         token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -134,6 +138,7 @@ class Fetcher:
             proxy_url=proxy_url,
             github_token=token,
             log=self.log,
+            verify_ssl=getattr(spec, "verify_ssl", True),
         )
         summary.listed += len(entries)
         selected = select_source_entries(entries, settings.countries, remaining)
@@ -163,6 +168,7 @@ class Fetcher:
 
         session = requests.Session()
         session.headers.update({"User-Agent": USER_AGENT, "Accept": "*/*"})
+        session.verify = getattr(spec, "verify_ssl", True)
         if proxy_url:
             session.proxies.update({"http": proxy_url, "https": proxy_url})
         limiter = RateLimiter(
@@ -275,6 +281,80 @@ class Fetcher:
                         raise DownloadError(f"HTTP {response.status_code}")
                     content = response.content
                     via = "requests"
+
+                # Handle .zip payloads (e.g. vpnjantit): extract and save every .ovpn member.
+                if content[:4] in (b"PK\x03\x04", b"PK\x05\x06"):
+                    import io as _io
+                    import zipfile as _zipfile
+                    try:
+                        archive = _zipfile.ZipFile(_io.BytesIO(content))
+                    except _zipfile.BadZipFile:
+                        archive = None
+                    if archive is not None:
+                        saved_count = 0
+                        for info in archive.infolist():
+                            if info.is_dir():
+                                continue
+                            member_name = info.filename
+                            if not member_name.lower().endswith(".ovpn"):
+                                continue
+                            try:
+                                member_content = archive.read(info)
+                            except Exception:
+                                continue
+                            if not member_content.strip():
+                                continue
+                            member_validation = validate_ovpn(
+                                member_content,
+                                min_bytes=settings.min_file_bytes,
+                                max_bytes=settings.max_file_bytes,
+                            )
+                            if not member_validation.ok:
+                                log.warning("  Skipping %s: %s", member_name, member_validation.reason)
+                                continue
+                            member_base = member_name.replace("\\", "/").split("/")[-1]
+                            member_stem = (
+                                member_base[:-5]
+                                if member_base.lower().endswith(".ovpn")
+                                else member_base
+                            )
+                            member_filename = _make_filename([entry.source, member_stem])
+                            try:
+                                saved_member = save_ovpn(
+                                    member_content,
+                                    destination.parent,
+                                    member_filename,
+                                    overwrite=True,
+                                )
+                            except Exception as exc:
+                                log.warning("  Could not save %s: %s", member_name, exc)
+                                continue
+                            member_digest = hashlib.sha256(member_content).hexdigest()
+                            member_url = f"{entry.url}#{member_name}"
+                            state["files"][member_url] = {
+                                "filename": member_filename,
+                                "country": entry.country,
+                                "source": entry.source,
+                                "size": len(member_content),
+                                "sha256": member_digest,
+                                "downloaded_at": _utc_now(),
+                                "via": via,
+                            }
+                            state_store.save(state)
+                            summary.downloaded += 1
+                            saved_count += 1
+                            log.info(
+                                "  Saved %s (%d bytes, sha256=%s, via %s)",
+                                saved_member,
+                                len(member_content),
+                                member_digest[:12],
+                                via,
+                            )
+                            for w in member_validation.warnings:
+                                log.warning("  Note: %s", w)
+                        if saved_count > 0:
+                            return
+                        raise DownloadError("zip archive contained no valid .ovpn files")
 
                 validation = validate_ovpn(
                     content,
