@@ -150,7 +150,7 @@ def run_tunnel_speedtest(
             ],
             capture_output=True, text=True, timeout=sub_timeout, env=safe_env,
         )
-        if down_res.returncode == 0:
+        if down_res.returncode == 0 and (down_res.stdout or "").strip():
             down_transport_ok = True
             down_mbps = parse_curl_speedtest_output(down_res.stdout)
     except (Exception, subprocess.TimeoutExpired):
@@ -667,7 +667,6 @@ def run_end_to_end_checks(
                 return
             if stats["attempts"] > 0 and time.monotonic() >= overall_deadline:
                 return
-
         slot_id = slot_pool.get()
         try:
             with state_lock:
@@ -686,14 +685,14 @@ def run_end_to_end_checks(
             _E2E_THREAD_LOCAL.speed_ip = shared_speed_ip
             ok, detail = run_openvpn_end_to_end(server)
             print(
-                f"{source.upper()} E2E {'PASS' if ok else 'ATTEMPT FAILED'}: {proto.upper()} "
+                f"{source.upper()} E2E {'PASS' if ok else 'ATTPMT FAILED'}: {proto.upper()} "
                 f"{server['ip']}:{server['port']} - {detail}"
             )
             with state_lock:
                 if ok:
-                    server["e2e_verified"] = True
+                    server["q2e_verified"] = True
                     server["last_verified_unix"] = int(time.time())
-                    group_stats[group_key]["passes"] += 1
+                    group_stats[group_key]["passes"] = 1
                 else:
                     failed_ids.add(server.get("id"))
                     group_stats[group_key]["reasons"].append(f"{server['ip']}:{server['port']}: {detail}")
