@@ -18,7 +18,7 @@
 | `uploadovpn` | UploadOVPN | পাবলিক এন্ডপয়েন্ট নেই, note দিয়ে স্কিপ |
 | `mytaditya` | MYTAdityaOVPN | GitHub `MYTAditya/OVPN-Collection` |
 
-**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `vpnbook`, `riseup`, `coopvpn`, `freeopenvpn`, `freevpnme`, `opentunnel`, `vpnjantit`, `tcpvpn`, `hidessh`, `serverssh`, `computerandmobile`, `github_archives`। এর মধ্যে `coopvpn`, `computerandmobile` ও `github_archives` আসল `.ovpn` ফাইল দেয়। CoopVPN-এর প্রোফাইল অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে বানানো হয়: gateway তালিকা + anonymous ক্লায়েন্ট সার্টিফিকেট + CA একত্রে বসিয়ে পূর্ণ `.ovpn` তৈরি হয়। সার্টিফিকেটের মেয়াদ প্রায় ৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite` দিন। Riseup/FreeOpenVPN/UploadOVPN-এ সরাসরি `.ovpn` ফিড নেই (note-এ কারণ লেখা আছে)।
+**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `vpnbook`, `riseup`, `coopvpn`, `freeopenvpn`, `freevpnme`, `opentunnel`, `vpnjantit`, `tcpvpn`, `hidessh`, `serverssh`, `computerandmobile`। এর মধ্যে `coopvpn` ও `computerandmobile` আসল `.ovpn` ফাইল দেয়। CoopVPN-এর প্রোফাইল অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে বানানো হয়: gateway তালিকা + anonymous ক্লায়েন্ট সার্টিফিকেট + CA একত্রে বসিয়ে পূর্ণ `.ovpn` তৈরি হয়। সার্টিফিকেটের মেয়াদ প্রায় ৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite` দিন। Riseup/FreeOpenVPN/UploadOVPN-এ সরাসরি `.ovpn` ফিড নেই (note-এ কারণ লেখা আছে)।
 
 `--source` বারবার দিয়ে যেকোনো সোর্স বাছা যায়। সোর্স না দিলে (`all`) সব active সোর্স চলে, IPSpeed সবার শেষে।
 
@@ -26,7 +26,7 @@
 
 IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openvpn.php) পেজ থেকে `.ovpn` ফাইল সংগ্রহের পুরোনো ফ্লো নিচে বর্ণিত আছে।
 
-> **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
+> **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র‍্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
 
 ## ফোল্ডার স্ট্রাকচার
 
@@ -96,7 +96,7 @@ python main.py --source vpngate --limit 10
 python main.py --source autoovpn --limit 10
 
 # একাধিক সোর্স + fallback সোর্স
-python main.py --source vpngate --source github_archives --include-fallback
+python main.py --source vpngate --source computerandmobile --include-fallback
 
 # fallback সবগুলো
 python main.py --source fallback --limit 5
