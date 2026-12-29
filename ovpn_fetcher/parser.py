@@ -16,6 +16,8 @@ class OvpnEntry:
     country: str
     filename: str
     url: str
+    source: str = "ipspeed"
+    subdir: str = ""
 
 
 class _ListingHTMLParser(HTMLParser):

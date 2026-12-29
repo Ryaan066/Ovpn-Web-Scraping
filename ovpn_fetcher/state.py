@@ -9,7 +9,12 @@ from typing import Any
 
 
 def _fresh_state() -> dict[str, Any]:
-    return {"version": 1, "last_download_ts": None, "files": {}}
+    return {
+        "version": 1,
+        "last_download_ts": None,
+        "source_last_ts": {},
+        "files": {},
+    }
 
 
 class StateStore:
@@ -31,6 +36,13 @@ class StateStore:
         last_ts = data.get("last_download_ts")
         if isinstance(last_ts, (int, float)) and last_ts > 0:
             result["last_download_ts"] = float(last_ts)
+        source_ts = data.get("source_last_ts")
+        if isinstance(source_ts, dict):
+            result["source_last_ts"] = {
+                str(key): float(value)
+                for key, value in source_ts.items()
+                if isinstance(value, (int, float)) and value > 0
+            }
         files = data.get("files")
         if isinstance(files, dict):
             result["files"] = files
