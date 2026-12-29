@@ -1,6 +1,30 @@
-# IPSpeed `.ovpn` Fetcher (SeleniumBase UC Mode)
+# Multi-source `.ovpn` Fetcher (IPSpeed + VPNGate + GitHub + fallbacks)
 
-IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openvpn.php) পেজ থেকে `.ovpn` ফাইল সংগ্রহ, ভ্যালিডেট ও নির্দিষ্ট ফোল্ডারে সেভ করার একটি ছোট, মডুলার Python প্রজেক্ট।
+কয়েকটি পাবলিক সোর্স থেকে `.ovpn` ফাইল সংগ্রহ, ভ্যালিডেট ও নির্দিষ্ট ফোল্ডারে সেভ করার একটি ছোট, মডুলার Python প্রজেক্ট। IPSpeed সোর্সটি SeleniumBase UC Mode ব্রাউজার দিয়ে Cloudflare পাস করে; বাকি সোর্সগুলো সাধারণ HTTPS (requests) দিয়ে কাজ করে, তাই ব্রাউজার ছাড়াও চলে।
+
+## সোর্স তালিকা
+
+`python main.py --list-sources` চালালে পূর্ণ তালিকা দেখা যায়।
+
+**Active (ডিফল্টভাবে চলে):**
+
+| কী | নাম | কীভাবে আনে |
+| --- | --- | --- |
+| `autoovpn` | AutoOVPN | GitHub `9xN/auto-ovpn` (tree API + raw) |
+| `vpngate` | VPNGate | `vpngate.net/api/iphone/` CSV, base64 প্রোফাইল |
+| `ipspeed` | IPSpeed | ব্রাউজার UC Mode (Cloudflare) |
+| `zoult` | ZoultOVPN | GitHub `Zoult/.ovpn` (এখন 404 দিলে warning দিয়ে স্কিপ) |
+| `cynegeirus` | CynegeirusOVPN | GitHub `cynegeirus/public-openvpn-servers` |
+| `uploadovpn` | UploadOVPN | পাবলিক এন্ডপয়েন্ট নেই, note দিয়ে স্কিপ |
+| `mytaditya` | MYTAdityaOVPN | GitHub `MYTAditya/OVPN-Collection` |
+
+**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `vpnbook`, `riseup`, `coopvpn`, `freeopenvpn`, `freevpnme`, `opentunnel`, `vpnjantit`, `tcpvpn`, `hidessh`, `serverssh`, `computerandmobile`, `github_archives`। এর মধ্যে Riseup/CoopVPN/FreeOpenVPN/UploadOVPN-এ সরাসরি `.ovpn` ফিড নেই (note-এ কারণ লেখা আছে); `computerandmobile` ও `github_archives` এখন আসল ফাইল দেয়।
+
+`--source` বারবার দিয়ে যেকোনো সোর্স বাছা যায়। সোর্স না দিলে (`all`) সব active সোর্স চলে, IPSpeed সবার শেষে।
+
+> IPSpeed সীমা: সাইটটি নিজেই লিখেছে "one file every 10 seconds"। `min_delay` (ডিফল্ট ১২ সেকেন্ড) শুধু IPSpeed-এর জন্য; অন্য সোর্সে `source_delay` (ডিফল্ট ১ সেকেন্ড) ব্যবহৃত হয়।
+
+IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openvpn.php) পেজ থেকে `.ovpn` ফাইল সংগ্রহের পুরোনো ফ্লো নিচে বর্ণিত আছে।
 
 > **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র‍্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
 
@@ -19,6 +43,7 @@ IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openv
     ├── challenge.py         # Cloudflare challenge / 429 / 403 শনাক্তকরণ
     ├── browser.py           # SeleniumBase UC Mode র‍্যাপার, reconnect, CAPTCHA ক্লিক, in-page fetch
     ├── parser.py            # লিস্টিং পেজ পার্স করে নিরাপদ .ovpn এন্ট্রি বানানো
+    ├── sources.py           # সোর্স রেজিস্ট্রি + VPNGate/GitHub/HTML কলেক্টর
     ├── rate_limit.py        # ১০ সেকেন্ড নিয়ম + jitter + pause
     ├── state.py             # state/download_state.json (শেষ ডাউনলোড সময় + ফাইল রেকর্ড)
     # state/clearance.json     # সেভ করা Cloudflare কুকি (কখনো লগ/কমিট হয় না)
@@ -57,7 +82,29 @@ cp config.example.json config.json
 ## কমান্ড
 
 ```bash
-# সব ফাইল (প্রতি ডাউনলোডের মাঝে ১২–১৫ সেকেন্ড)
+# সোর্স তালিকা দেখুন
+python main.py --list-sources
+
+# সব active সোর্স (IPSpeed সবার শেষে)
+python main.py
+
+# শুধু IPSpeed (আগের আচরণ), প্রতি ডাউনলোডে ১২–১৫ সেকেন্ড
+python main.py --source ipspeed
+
+# শুধু VPNGate / AutoOVPN / যেকোনো একটি (ব্রাউজার লাগে না)
+python main.py --source vpngate --limit 10
+python main.py --source autoovpn --limit 10
+
+# একাধিক সোর্স + fallback সোর্স
+python main.py --source vpngate --source github_archives --include-fallback
+
+# fallback সবগুলো
+python main.py --source fallback --limit 5
+
+# অন্য সোর্সের রিকোয়েস্টের মাঝের বিরতি (সেকেন্ড)
+python main.py --source vpngate --source-delay 2
+
+# সব ফাইল (IPSpeed-এ প্রতি ডাউনলোডের মাঝে ১২–১৫ সেকেন্ড)
 python main.py
 
 # প্রথমে শুধু তালিকা দেখুন (কোনো ডাউনলোড নেই)
@@ -95,7 +142,7 @@ python main.py --overwrite
 
 ## কীভাবে কাজ করে
 
-1. **ব্রাউজার ওপেন:** headed Chrome + SeleniumBase `SB(uc=True)` এবং ফিক্সড `locale="en"`। UC মোডে SeleniumBase প্রতি রানে নতুন অস্থায়ী প্রোফাইল ব্যবহার করে (`user_data_dir` UC মোডে উপেক্ষা হয়)। তাই সংকেত ধারাবাহিক রাখা হয় এভাবে: একই সেশনে লিস্টিং ও সব ফাইল ডাউনলোড, কোনো UA ওভাররাইড নেই, ফিক্সড locale, একই reconnect ও ধীর গতি; চাইলে `--proxy`। headless মোড ব্যবহার করা হয় না, কারণ UC মোড তখন ধরা পড়ে।
+1. **ব্রাউজার ওপেন:** headed Chrome + SeleniumBase `SB(uc=True)` এবং ফিক্সড `locale="en"`। UC মোডে SeleniumBase প্রতি রানে নতুন অস্থায়ী প্রোফাইল ব্যবহার করে (`user_data_dir` UC মোডে উপেক্ষা হয়)। তাই সংকেত ধারাবাহিক রাখা হয় এভাবে: একই সেশনে লিস্টিং ও সব ফাইল ডাউনলোড, কোনো UA ওভাররাইড বা প্রক্সি রোটেশন নেই, ফিক্সড locale, একই reconnect ও ধীর গতি। headless মোড ব্যবহার করা হয় না, কারণ UC মোড তখন ধরা পড়ে।
 2. **লিস্টিং ওপেন:** প্রথমে `state/clearance.json`-এ সেভ করা Cloudflare কুকি (cf_clearance) ব্রাউজারে বসানো হয়। কুকি কাজ করলে চ্যালেঞ্জ আসেই না। তারপর `sb.uc_open_with_reconnect(url, reconnect_time=4)`। পেজে "Just a moment..." বা `challenge-platform` থাকলে প্রথমে ১০ সেকেন্ড নিজে থেকে ক্লিয়ার হওয়ার অপেক্ষা, তারপর `uc_gui_click_cf()` (Turnstile চেকবক্সে সরাসরি ক্লিক) → কাজ না হলে `uc_gui_click_captcha()` → তারপর `uc_gui_handle_captcha()`। ক্লিকের পর পেজে "Verifying you are human" থাকলে আর ক্লিক না করে অপেক্ষা করা হয়। মোট `challenge_timeout` (৪৫ সেকেন্ড)। এক রাউন্ড ব্যর্থ হলে ব্রাউজার বন্ধ করে নতুন প্রোফাইলে আবার চেষ্টা হয় (`max_challenge_rounds` = ২)। তাও না হলে পুরোনো কুকি মুছে `debug/` এ স্ক্রিনশট + HTML সেভ করে প্রোগ্রাম থেমে যায় — চ্যালেঞ্জ লুপে পড়ে না। সফল হলে কুকি আবার সেভ হয়, যাতে পরের রানে চ্যালেঞ্জ এড়ানো যায়।
 3. **পার্সিং:** টেবিলের প্রতিটি `.ovpn` লিংক যাচাই করা হয় — শুধু `https`, অনুমোদিত হোস্ট (`ipspeed.info`), `/ovpn/` প্রিফিক্স, নিরাপদ ফাইলনেম (`IP.ovpn`), ডুপ্লিকেট বাদ।
 4. **ডাউনলোড:** ইতিমধ্যে বৈধ ফাইল থাকলে স্কিপ (অথবা `--overwrite`)। প্রতিবার `RateLimiter.wait()` দিয়ে ১২ সেকেন্ড + ০–৩ সেকেন্ড jitter। প্রধান পদ্ধতি: একই ব্রাউজার ট্যাবে `fetch(url, {credentials:"include"})` — তাই কুকি, TLS ও UA লিস্টিং রিকোয়েস্টের সঙ্গে হুবহু মেলে। ব্যর্থ হলে একই কুকি/UA দিয়ে `requests` ফলব্যাক। `cf-mitigated: challenge` বা চ্যালেঞ্জ HTML ফিরলে লিস্টিং পেজ আবার ক্লিয়ার করে রিট্রাই; `429` এলে `Retry-After`/ব্যাকঅফ মেনে অপেক্ষা।
@@ -119,3 +166,5 @@ python main.py --overwrite
 | Chrome/driver শুরু হচ্ছে না | Chrome ইনস্টল করুন, `sbase get chromedriver` (দরকার হলে `sbase get chromium`) চালান। SeleniumBase-এর নিজের ব্রাউজার চাইলে `sbase get cft` তারপর `--binary-location cft`। Linux-এ PyAutoGUI-র জন্য `python3-tk` দরকার। |
 | সব ফাইল "HTML/challenge page" | সেশন ক্লিয়ার হয়নি; `--list-only` দিয়ে দেখুন লিস্টিং ঠিক আসছে কি না। |
 | `FileNotFoundError: config.json` | `--config` এ ভুল পাথ; অথবা `cp config.example.json config.json`। |
+| GitHub সোর্সে 0 ফাইল | রেপো মুছে/প্রাইভেট হলে বা API রেট লিমিট হলে; `GITHUB_TOKEN` env দিলে লিমিট বাড়ে। `--source` দিয়ে অন্য সোর্স নিন। |
+| আউটপুট ফোল্ডার | IPSpeed ফাইল `ovpn_files/` এ থাকে (আগের মতো); অন্য সোর্স `ovpn_files/<সোর্স-কী>/` সাবফোল্ডারে থাকে। |
