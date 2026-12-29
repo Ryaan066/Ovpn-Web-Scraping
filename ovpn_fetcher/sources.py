@@ -8,6 +8,8 @@ tells the pipeline how to collect its .ovpn entries:
 * ``github_tree``- files listed through the GitHub tree API, downloaded from
                    raw.githubusercontent.com.
 * ``html_scan``  - plain HTTPS page scan for links that point to ``.ovpn``.
+* ``coopvpn``    - LEAP/Menshen API: builds .ovpn files from healthy gateways
+                   and a short-lived anonymous client certificate.
 * ``pending``    - known source without a public direct feed. It is listed
                    for completeness and logs a note when selected.
 """
@@ -136,9 +138,10 @@ SOURCES: dict[str, SourceSpec] = {
         key="coopvpn",
         label="CoopVPN",
         status="fallback",
-        kind="pending",
+        kind="coopvpn",
         description="Official anonymous LEAP API; healthy beta gateways are imported with short-lived credentials.",
-        note="CoopVPN issues short-lived credentials through its LEAP client and does not publish plain .ovpn files.",
+        url="https://beta.coopvpn.net",
+        note="Profiles are built from the LEAP API with a short-lived anonymous client certificate. Use --overwrite to get a fresh certificate.",
     ),
     "freeopenvpn": SourceSpec(
         key="freeopenvpn",
@@ -463,6 +466,130 @@ def _ovpn_path_from_url(url: str) -> str | None:
     return None
 
 
+def _extract_inline_blocks(text: str) -> str:
+    """Keep the <ca>, <cert> and <key> blocks from a LEAP credential response."""
+    blocks: list[str] = []
+    for tag in ("ca", "cert", "key"):
+        match = re.search(
+            rf"<{tag}>\s*(.*?)\s*</{tag}>", text or "", re.DOTALL | re.IGNORECASE
+        )
+        if not match:
+            continue
+        body = match.group(1).strip()
+        if body:
+            blocks.append(f"<{tag}>\n{body}\n</{tag}>")
+    return "\n".join(blocks)
+
+
+def _build_coopvpn_profile(
+    gateway: dict[str, Any],
+    openvpn_cfg: dict[str, Any],
+    credentials: str,
+) -> str:
+    """Build a client .ovpn file from a LEAP gateway and anonymous credentials."""
+    host = str(gateway.get("ip_addr") or gateway.get("host") or "").strip()
+    port = str(gateway.get("port") or "").strip()
+    transport = str(gateway.get("transport") or "udp").strip().lower()
+    if transport not in ("tcp", "udp", "tcp4", "udp4", "tcp6", "udp6"):
+        transport = "udp"
+    dev = str(openvpn_cfg.get("dev") or "tun").strip() or "tun"
+    auth = str(openvpn_cfg.get("auth") or "SHA512").strip()
+    data_ciphers = str(
+        openvpn_cfg.get("data-ciphers") or openvpn_cfg.get("cipher") or "AES-256-GCM"
+    ).strip()
+
+    lines = [
+        "client",
+        f"dev {dev}",
+        f"proto {transport}",
+        f"remote {host} {port}",
+        "remote-cert-tls server",
+        "resolv-retry infinite",
+        "nobind",
+        "persist-key",
+        "persist-tun",
+        f"auth {auth}",
+        f"data-ciphers {data_ciphers}",
+    ]
+    for key in ("tls-cipher", "tls-version-min"):
+        value = str(openvpn_cfg.get(key) or "").strip()
+        if value:
+            lines.append(f"{key} {value}")
+    keepalive = str(openvpn_cfg.get("keepalive") or "").strip()
+    if keepalive:
+        lines.append(f"keepalive {keepalive}")
+    lines.extend(["verb 3", credentials])
+    return "\n".join(lines) + "\n"
+
+
+def _collect_coopvpn(
+    spec: SourceSpec, session: requests.Session, timeout: float, log: Any
+) -> list[SourceEntry]:
+    """Build .ovpn profiles for healthy CoopVPN gateways from the LEAP API."""
+    base = (spec.url or "https://beta.coopvpn.net").rstrip("/")
+    service = session.get(f"{base}/api/5/service", timeout=timeout)
+    if service.status_code != 200:
+        if log is not None:
+            log.warning("%s: service info returned HTTP %d.", spec.label, service.status_code)
+        return []
+    service_json = service.json()
+
+    cert_response = session.get(f"{base}/api/5/openvpn/cert", timeout=timeout)
+    if cert_response.status_code != 200:
+        if log is not None:
+            log.warning("%s: certificate endpoint returned HTTP %d.", spec.label, cert_response.status_code)
+        return []
+    credentials = _extract_inline_blocks(cert_response.text)
+    if "<ca>" not in credentials or "<cert>" not in credentials or "<key>" not in credentials:
+        if log is not None:
+            log.warning("%s: certificate response did not contain ca, cert and key.", spec.label)
+        return []
+
+    gateways_response = session.get(f"{base}/api/5/gateways", timeout=timeout)
+    if gateways_response.status_code != 200:
+        if log is not None:
+            log.warning("%s: gateway list returned HTTP %d.", spec.label, gateways_response.status_code)
+        return []
+    gateways = gateways_response.json()
+    if not isinstance(gateways, list):
+        return []
+
+    locations = service_json.get("locations") or {}
+    openvpn_cfg = service_json.get("openvpn_configuration") or {}
+    entries: list[SourceEntry] = []
+    for gateway in gateways:
+        if not isinstance(gateway, dict):
+            continue
+        if gateway.get("healthy") is False or gateway.get("overloaded") is True:
+            continue
+        if str(gateway.get("type") or "openvpn").lower() != "openvpn":
+            continue
+        host = str(gateway.get("ip_addr") or gateway.get("host") or "").strip()
+        port = str(gateway.get("port") or "").strip()
+        transport = str(gateway.get("transport") or "").strip().lower()
+        if not host or not port or not transport:
+            continue
+        location_key = str(gateway.get("location") or "").strip()
+        loc = locations.get(location_key) or {}
+        cc = str(loc.get("country_code") or "").strip()
+        display = str(loc.get("display_name") or location_key or "Unknown").strip()
+        country = f"{cc} {display}".strip() if cc else display
+        profile = _build_coopvpn_profile(gateway, openvpn_cfg, credentials)
+        filename = _make_filename(
+            ["coopvpn", cc or location_key, location_key, host, f"{transport}_{port}"]
+        )
+        entries.append(
+            SourceEntry(
+                source=spec.key,
+                country=country,
+                filename=filename,
+                url=f"coopvpn://{host}:{port}/{transport}/{filename}",
+                content=profile.encode("utf-8"),
+            )
+        )
+    return _dedupe(entries)
+
+
 def _collect_html_scan(
     spec: SourceSpec, session: requests.Session, timeout: float, log: Any
 ) -> list[SourceEntry]:
@@ -545,6 +672,13 @@ def collect_entries(
             except Exception as exc:
                 if log is not None:
                     log.warning("%s: could not fetch the feed (%s).", spec.label, exc)
+                return []
+        elif spec.kind == "coopvpn":
+            try:
+                entries = _collect_coopvpn(spec, session, timeout, log)
+            except Exception as exc:
+                if log is not None:
+                    log.warning("%s: could not build profiles (%s).", spec.label, exc)
                 return []
         elif spec.kind == "github_tree":
             entries = _collect_github_tree(spec, session, timeout, github_token, log)
