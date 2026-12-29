@@ -9,10 +9,12 @@ from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
+from .sources import SOURCES, resolve_sources
+
 ALLOWED_CAPTCHA_METHODS = ("auto", "cf", "click", "handle", "none")
 
 _PATH_FIELDS = {"output_dir", "logs_dir", "debug_dir", "state_file", "clearance_file"}
-_TUPLE_FIELDS = {"allowed_hosts", "countries"}
+_TUPLE_FIELDS = {"allowed_hosts", "countries", "sources"}
 
 
 @dataclass
@@ -55,11 +57,19 @@ class Settings:
     min_file_bytes: int = 80
     max_file_bytes: int = 262_144
 
+    # Sources: "all" = every active source, "fallback" = fallback pool only,
+    # or one or more keys from ovpn_fetcher.sources.SOURCES.
+    sources: tuple[str, ...] = ("all",)
+    include_fallback: bool = False
+    # Delay between requests to non-IPSpeed sources (IPSpeed keeps min_delay).
+    source_delay: float = 1.0
+
     # Selection.
     limit: int = 0  # 0 means "all"
     countries: tuple[str, ...] = ()
     overwrite: bool = False
     list_only: bool = False
+    list_sources: bool = False
     verbose: bool = False
 
     def validate(self) -> None:
@@ -100,6 +110,10 @@ class Settings:
                 raise ValueError(
                     "proxy must look like HOST:PORT or USER:PASS@HOST:PORT"
                 )
+        if self.source_delay < 0:
+            raise ValueError("source_delay must be 0 or greater")
+        # Raises ValueError for unknown source names.
+        resolve_sources(self.sources, self.include_fallback)
         if self.limit < 0:
             raise ValueError("limit must be 0 or greater")
         if self.min_file_bytes <= 0 or self.max_file_bytes <= self.min_file_bytes:
@@ -176,7 +190,10 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
 
     parser = argparse.ArgumentParser(
         prog="main.py",
-        description="Download public .ovpn files from IPSpeed with SeleniumBase UC Mode.",
+        description=(
+            "Download public .ovpn files from the configured OpenVPN sources "
+            "(IPSpeed uses SeleniumBase UC Mode)."
+        ),
     )
     parser.add_argument("--config", default=None, help="Path to a JSON config file.")
     parser.add_argument("--url", dest="listing_url", default=None, help="Listing page URL.")
@@ -217,6 +234,37 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         default=None,
         help='Chrome/Chromium binary path, or "cft" for Chrome for Testing.',
     )
+    parser.add_argument(
+        "--source",
+        dest="sources",
+        action="append",
+        default=None,
+        help=(
+            "Source key, 'fallback' or 'all'. Repeatable. Keys: "
+            + ", ".join(SOURCES)
+        ),
+    )
+    parser.add_argument(
+        "--include-fallback",
+        dest="include_fallback",
+        action="store_true",
+        default=None,
+        help="Also use the fallback sources when 'all' is selected.",
+    )
+    parser.add_argument(
+        "--source-delay",
+        dest="source_delay",
+        type=float,
+        default=None,
+        help="Seconds between requests to non-IPSpeed sources (default 1.0).",
+    )
+    parser.add_argument(
+        "--list-sources",
+        dest="list_sources",
+        action="store_true",
+        default=None,
+        help="Print the source registry and exit.",
+    )
     parser.add_argument("--state-file", dest="state_file", default=None, help="State file path.")
     parser.add_argument("--verbose", action="store_true", default=None, help="Show debug logs on the console.")
     args = parser.parse_args(argv)
@@ -233,6 +281,9 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         "proxy",
         "reuse_cookies",
         "binary_location",
+        "include_fallback",
+        "source_delay",
+        "list_sources",
         "state_file",
         "verbose",
     ):
@@ -241,6 +292,8 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
             setattr(settings, key, Path(value) if key in _PATH_FIELDS else value)
     if args.countries is not None:
         settings.countries = tuple(args.countries)
+    if args.sources is not None:
+        settings.sources = tuple(args.sources)
 
     settings.validate()
     return settings
