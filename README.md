@@ -13,12 +13,8 @@
 | `autoovpn` | AutoOVPN | GitHub `9xN/auto-ovpn` (tree API + raw) |
 | `vpngate` | VPNGate | `vpngate.net/api/iphone/` CSV, base64 প্রোফাইল |
 | `ipspeed` | IPSpeed | ব্রাউজার UC Mode (Cloudflare) |
-| `zoult` | ZoultOVPN | GitHub `Zoult/.ovpn` (এখন 404 দিলে warning দিয়ে স্কিপ) |
-| `cynegeirus` | CynegeirusOVPN | GitHub `cynegeirus/public-openvpn-servers` |
-| `uploadovpn` | UploadOVPN | পাবলিক এন্ডপয়েন্ট নেই, note দিয়ে স্কিপ |
-| `mytaditya` | MYTAdityaOVPN | GitHub `MYTAditya/OVPN-Collection` |
 
-**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `vpnbook`, `riseup`, `coopvpn`, `freeopenvpn`, `freevpnme`, `opentunnel`, `vpnjantit`, `tcpvpn`, `hidessh`, `serverssh`, `computerandmobile`। এর মধ্যে `coopvpn` ও `computerandmobile` আসল `.ovpn` ফাইল দেয়। CoopVPN-এর প্রোফাইল অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে বানানো হয়: gateway তালিকা + anonymous ক্লায়েন্ট সার্টিফিকেট + CA একত্রে বসিয়ে পূর্ণ `.ovpn` তৈরি হয়। সার্টিফিকেটের মেয়াদ প্রায় ৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite` দিন। Riseup/FreeOpenVPN/UploadOVPN-এ সরাসরি `.ovpn` ফিড নেই (note-এ কারণ লেখা আছে)।
+**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `coopvpn`, `computerandmobile`। দুটোই আসল `.ovpn` ফাইল দেয়। CoopVPN-এর প্রোফাইল অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে বানানো হয়: gateway তালিকা + anonymous ক্লায়েন্ট সার্টিফিকেট + CA একত্রে বসিয়ে পূর্ণ `.ovpn` তৈরি হয়। সার্টিফিকেটের মেয়াদ প্রায় ৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite` দিন। ComputerAndMobile ছোট এশিয়া সার্ভার পুল।
 
 `--source` বারবার দিয়ে যেকোনো সোর্স বাছা যায়। সোর্স না দিলে (`all`) সব active সোর্স চলে, IPSpeed সবার শেষে।
 
