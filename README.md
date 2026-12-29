@@ -13,8 +13,15 @@
 | `autoovpn` | AutoOVPN | GitHub `9xN/auto-ovpn` (tree API + raw) |
 | `vpngate` | VPNGate | `vpngate.net/api/iphone/` CSV, base64 প্রোফাইল |
 | `ipspeed` | IPSpeed | ব্রাউজার UC Mode (Cloudflare) |
+| `privatevpn` | PrivateVPN | `help.privatevpn.com` লিস্ট, `ovpnstorage.privatevpn.com` থেকে `.ovpn` (TLS verify বন্ধ, non-standard CA) |
 
-**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `coopvpn`, `computerandmobile`। দুটোই আসল `.ovpn` ফাইল দেয়। CoopVPN-এর প্রোফাইল অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে বানানো হয়: gateway তালিকা + anonymous ক্লায়েন্ট সার্টিফিকেট + CA একত্রে বসিয়ে পূর্ণ `.ovpn` তৈরি হয়। সার্টিফিকেটের মেয়াদ প্রায় ৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite` দিন। ComputerAndMobile ছোট এশিয়া সার্ভার পুল।
+**Fallback (`--include-fallback` বা `--source fallback` দিলে চলে):** `coopvpn`, `computerandmobile`, `freevpnme`, `vpnjantit`।
+- `coopvpn`: অফিসিয়াল LEAP API (`beta.coopvpn.net`) থেকে প্রোফাইল বানায় (gateway + anonymous সার্টিফিকেট + CA)। সার্টিফিকেটের মেয়াদ ~৩ সপ্তাহ; নতুন সার্টিফিকেট চাইলে `--overwrite`।
+- `computerandmobile`: ছোট এশিয়া সার্ভার পুল।
+- `freevpnme`: একটি পুরোনো `.zip` bundle (July 2020); ভেতরে ৪টি `.ovpn`। ক্লায়েন্ট সার্টিফিকেট মেয়াদোত্তীর্ণ হতে পারে।
+- `vpnjantit`: দেশ-ভিত্তিক পেজ ক্রল করে প্রতিটি সার্ভারের `.zip` (ভেতরে `.ovpn`) ডাউনলোড করে। আসলে কানেক্ট করতে ফ্রি অ্যাকাউন্ট লাগে।
+
+**Pending (স্বয়ংক্রিয়ভাবে সংগ্রহ হয় না):** `vpnbook` (JS-রেন্ডার্ড সাইট), `tcpvpn` (অ্যাকাউন্ট/ডেড লিংক), `pog7x` (proxy configs, `.ovpn` নেই), `ivpn` (পেইড অ্যাকাউন্ট লাগে)।
 
 `--source` বারবার দিয়ে যেকোনো সোর্স বাছা যায়। সোর্স না দিলে (`all`) সব active সোর্স চলে, IPSpeed সবার শেষে।
 
@@ -22,7 +29,7 @@
 
 IPSpeed-এর পাবলিক [Free OpenVPN](https://ipspeed.info/free-openvpn.php) পেজ থেকে `.ovpn` ফাইল সংগ্রহের পুরোনো ফ্লো নিচে বর্ণিত আছে।
 
-> **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র‍্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
+> **সীমা ও নীতি:** সাইটটি নিজেই ফাইলগুলো পাবলিকলি দেয়, কিন্তু লিখেছে "one file every 10 seconds"। এই টুল সেই সীমা মেনে চলে (ডিফল্ট ১২ সেকেন্ড + র্যান্ডম বিরতি), কোনো CAPTCHA সলভার সার্ভিস ব্যবহার করে না, এবং Cloudflare চ্যালেঞ্জ পাস না হলে লুপ না করে থেমে যায়। সাইটের ToS/robots নিয়ম মেনে ও নিজ দায়িত্বে ব্যবহার করুন। সাইট কর্তৃপক্ষের অনুমতি বা অফিসিয়াল API থাকলে সেটাই আগে ব্যবহার করুন।
 
 ## ফোল্ডার স্ট্রাকচার
 
