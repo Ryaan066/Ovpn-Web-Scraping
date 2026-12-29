@@ -48,6 +48,8 @@ class Settings:
     proxy: str = ""
     # Reuse the saved Cloudflare clearance cookies between runs.
     reuse_cookies: bool = True
+    # Optional Chrome/Chromium binary path, or "cft" for Chrome for Testing.
+    binary_location: str = ""
 
     request_timeout: float = 40.0
     min_file_bytes: int = 80
@@ -209,6 +211,12 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         default=None,
         help="Ignore saved Cloudflare clearance cookies and start clean.",
     )
+    parser.add_argument(
+        "--binary-location",
+        dest="binary_location",
+        default=None,
+        help='Chrome/Chromium binary path, or "cft" for Chrome for Testing.',
+    )
     parser.add_argument("--state-file", dest="state_file", default=None, help="State file path.")
     parser.add_argument("--verbose", action="store_true", default=None, help="Show debug logs on the console.")
     args = parser.parse_args(argv)
@@ -224,6 +232,7 @@ def load_settings(argv: Sequence[str] | None = None) -> Settings:
         "captcha_method",
         "proxy",
         "reuse_cookies",
+        "binary_location",
         "state_file",
         "verbose",
     ):

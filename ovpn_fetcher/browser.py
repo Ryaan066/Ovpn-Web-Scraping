@@ -126,6 +126,9 @@ class UcBrowser:
         if proxy_bare:
             kwargs["proxy"] = proxy_bare
             self.log.info("A proxy is enabled for the browser session.")
+        binary = (self.settings.binary_location or "").strip()
+        if binary:
+            kwargs["binary_location"] = binary
         try:
             # UC Mode starts Chrome with a fresh temporary profile on every run
             # (SeleniumBase ignores user_data_dir while uc=True). Keep the other

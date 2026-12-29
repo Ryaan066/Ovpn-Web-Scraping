@@ -11,6 +11,7 @@
   "captcha_method": "auto",
   "proxy": "",
   "reuse_cookies": true,
+  "binary_location": "",
   "limit": 0,
   "countries": [],
   "overwrite": false
