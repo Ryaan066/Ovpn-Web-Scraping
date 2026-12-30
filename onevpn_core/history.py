@@ -169,7 +169,7 @@ def compute_server_score(server: dict) -> int:
     loss_pct = float(server.get("packet_loss_percent", 0.0) or 0.0)
     jitter_ms = float(server.get("jitter_ms", 0.0) or 0.0)
     loss_penalty = min(12.0, max(0.0, loss_pct) * 0.25)
-    jitter_penalty = min(3.0, max(0.0, jitter_ms - 10.0) * 0.1) if False else min(6.0, max(0.0, jitter_ms - 10.0) * 0.1)
+    jitter_penalty = min(6.0, max(0.0, jitter_ms - 10.0) * 0.1)
     stability_pts = max(0.0, 15.0 - loss_penalty - jitter_penalty)
 
     uptime_pct = float(server.get("uptime_percent", 0.0) or 0.0)
