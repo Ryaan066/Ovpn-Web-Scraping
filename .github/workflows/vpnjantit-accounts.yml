@@ -54,4 +54,12 @@ jobs:
           VPNJANTIT_VPN_PASS: ${{ secrets.VPNJANTIT_VPN_PASS }}
           VPNJANTIT_PROVISION_SERVERS: ${{ inputs.servers }}
           VPNJANTIT_PROVISION_LIMIT: ${{ inputs.limit || '0' }}
-        run: xvfb-run -a python vpnjantit_provision.py
+        run: xvfb-run -a python vpnjantit_provision.py 2>&1 | tee vpnjantit-provision.log; exit ${PIPESTATUS[0]}
+
+      - name: Upload provisioning log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vpnjantit-provision-log
+          path: vpnjantit-provision.log
+          retention-days: 7

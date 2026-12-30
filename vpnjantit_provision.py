@@ -71,21 +71,29 @@ def _wait_for_turnstile(sb, timeout_sec: float = 12.0) -> str:
 
 def _create_account(sb, code: str, prefix: str, password: str) -> str:
     token = ""
+    attempts = []
     for _ in range(6):
         try:
             sb.open(CREATE_URL.format(code=code))
-        except Exception:
+        except Exception as exc:
+            attempts.append(f"open_error:{str(exc)[:60]}")
             continue
         try:
             if sb.execute_script(_HCAPTCHA_JS):
+                attempts.append("hcaptcha")
                 continue
         except Exception:
             pass
+        try:
+            has_turnstile = bool(sb.execute_script(_TURNSTILE_JS))
+        except Exception:
+            has_turnstile = False
         token = _wait_for_turnstile(sb)
+        attempts.append(f"turnstile={'yes' if has_turnstile else 'no'},token={'yes' if token else 'no'}")
         if token:
             break
     if not token:
-        return "FAIL:no_turnstile_token"
+        return "FAIL:no_turnstile_token[" + ";".join(attempts) + "]"
     try:
         response_html = sb.execute_async_script(_POST_JS, prefix, password, token, code)
     except Exception as exc:
