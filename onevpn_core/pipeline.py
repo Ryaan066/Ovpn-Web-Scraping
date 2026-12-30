@@ -7,6 +7,7 @@ import re
 import time
 
 from .bundle import write_output_bundle
+from .computerandmobile import fetch_computerandmobile
 from .config import HISTORY_INPUT_PATH, MAX_WORKERS, OUTPUT_DIR, PREV_META_PATH
 from .e2e import run_end_to_end_checks
 from .geoip import enrich_with_geoip
@@ -39,7 +40,7 @@ def _candidate_dedup_rank(item: dict, source_priority: dict, now_unix: int) -> t
 def deduplicate_candidates(raw_candidates):
     """Keep one record per endpoint, preferring valid certificates, approved providers, and higher throughput."""
     pre_resolve_candidate_hosts(raw_candidates)
-    source_priority = {"vpngate": 0, "riseup": 1, "coopvpn": 2, "autoovpn": 3}
+    source_priority = {"vpngate": 0, "riseup": 1, "coopvpn": 2, "autoovpn": 3, "computerandmobile": 4}
     now_unix = int(time.time())
     unique_map = {}
     rank_map = {}
@@ -77,6 +78,7 @@ def main():
         ("RiseupVPN", fetch_riseup),
         ("CoopVPN", fetch_coopvpn),
         ("AutoOVPN", fetch_autoovpn),
+        ("ComputerAndMobile", fetch_computerandmobile),
     ]
     for source_name, fetcher in source_fetchers:
         try:
@@ -146,6 +148,7 @@ def main():
                 ("RiseupVPN", "riseup"),
                 ("CoopVPN", "coopvpn"),
                 ("AutoOVPN", "autoovpn"),
+                ("ComputerAndMobile", "computerandmobile"),
             )
         )
     )
