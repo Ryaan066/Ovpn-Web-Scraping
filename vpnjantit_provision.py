@@ -194,7 +194,7 @@ def main() -> int:
 
     ok = 0
     failed = 0
-    with SB(uc=True, headed=True, xvfb=False, locale="en") as sb:
+    with SB(uc=True, xvfb=True, locale="en") as sb:
         sb.open(BASE_URL + "/")
         if site_user and site_pass:
             try:
