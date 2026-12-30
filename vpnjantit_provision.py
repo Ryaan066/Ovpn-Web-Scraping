@@ -68,7 +68,7 @@ def _click_turnstile_widget(sb) -> bool:
     try:
         sb.driver.switch_to.frame(iframe)
         sb.driver.execute_script(
-            "var e=document.querySelector('input,[role=\\"checkbox\\"],body');"
+            "var e=document.querySelector('input,[role=checkbox],body');"
             "if(e){e.click();}"
         )
         sb.driver.switch_to.parent_frame()
