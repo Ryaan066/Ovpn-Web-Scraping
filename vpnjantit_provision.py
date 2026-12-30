@@ -48,9 +48,56 @@ def _passuser_cookie(site_pass: str) -> str:
     return md5_hex.encode("ascii").hex()
 
 
-def _wait_for_turnstile(sb, timeout_sec: float = 12.0) -> str:
+def _click_turnstile_widget(sb) -> bool:
+    """Try to click an embedded Turnstile widget in the current page."""
+    iframe = None
+    for selector in ("iframe[src*='turnstile']", ".cf-turnstile iframe", "iframe"):
+        try:
+            iframe = sb.driver.find_element("css selector", selector)
+            break
+        except Exception:
+            iframe = None
+    if iframe is None:
+        return False
+    try:
+        rect = iframe.rect
+        center_x = int(rect["x"] + rect["width"] / 2)
+        center_y = int(rect["y"] + rect["height"] / 2)
+    except Exception:
+        center_x = center_y = 0
+    try:
+        sb.driver.switch_to.frame(iframe)
+        sb.driver.execute_script(
+            "var e=document.querySelector('input,[role=\\"checkbox\\"],body');"
+            "if(e){e.click();}"
+        )
+        sb.driver.switch_to.parent_frame()
+    except Exception:
+        try:
+            sb.driver.switch_to.parent_frame()
+        except Exception:
+            pass
+    if center_x and center_y:
+        for event_type in ("mouseMoved", "mousePressed", "mouseReleased"):
+            try:
+                sb.driver.execute_cdp_cmd(
+                    "Input.dispatchMouseEvent",
+                    {
+                        "type": event_type,
+                        "x": center_x,
+                        "y": center_y,
+                        "button": "left",
+                        "clickCount": 1,
+                    },
+                )
+            except Exception:
+                break
+    return True
+
+
+def _wait_for_turnstile(sb, timeout_sec: float = 20.0) -> str:
     deadline = time.monotonic() + timeout_sec
-    clicked = False
+    clicked_at = 0.0
     while time.monotonic() < deadline:
         try:
             token = sb.execute_script(_TOKEN_JS) or ""
@@ -58,13 +105,14 @@ def _wait_for_turnstile(sb, timeout_sec: float = 12.0) -> str:
             token = ""
         if token:
             return token
-        if not clicked and time.monotonic() > deadline - timeout_sec + 5.0:
+        now = time.monotonic()
+        if now - clicked_at >= 3.0:
             try:
                 if sb.execute_script(_TURNSTILE_JS):
-                    sb.uc_gui_click_cf()
+                    _click_turnstile_widget(sb)
             except Exception:
                 pass
-            clicked = True
+            clicked_at = now
         time.sleep(0.5)
     return ""
 
