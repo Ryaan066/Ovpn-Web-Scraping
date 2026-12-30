@@ -31,6 +31,7 @@ import requests
 
 from onevpn_core import (
     bundle as _bundle,
+    computerandmobile as _computerandmobile,
     config as _config,
     e2e as _e2e,
     geoip as _geoip,
@@ -44,6 +45,7 @@ from onevpn_core import (
 
 _SUBMODULES = (
     _config,
+    _computerandmobile,
     _net,
     _ovpn,
     _providers,
