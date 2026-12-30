@@ -99,6 +99,8 @@ jobs:
           DATA_BRANCH: data
           HISTORY_INPUT_PATH: prev_history.json
           PREV_META_PATH: prev_meta.json
+          VPNJANTIT_USERNAME: ${{ secrets.VPNJANTIT_VPN_USER }}
+          VPNJANTIT_PASSWORD: ${{ secrets.VPNJANTIT_VPN_PASS }}
         run: python fetch_servers.py
 
       - name: Check generated bundle

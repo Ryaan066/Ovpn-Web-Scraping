@@ -80,6 +80,8 @@ def _infer_source_from_id(server_id: str) -> str:
         return "computerandmobile"
     if sid.startswith("vpnbook_"):
         return "vpnbook"
+    if sid.startswith("vpnjantit_"):
+        return "vpnjantit"
     return "vpngate"
 
 
