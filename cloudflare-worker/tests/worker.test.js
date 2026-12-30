@@ -46,7 +46,7 @@ test("formatStatusReport, formatTopServers, and formatCountries summarize live m
     [{ status: "completed", conclusion: "success" }]
   );
   assert.match(status, /Total Live Servers: 2 \(2 countries\)/);
-  assert.match(status, /VPNGate=1, RiseupVPN=1, AutoOVPN=0/);
+  assert.match(status, /VPNGate=1, RiseupVPN=1, CoopVPN=0, AutoOVPN=0/);
   assert.match(status, /TCP=1, UDP=1/);
   assert.match(status, /E2E Verified: 1\/2/);
 
@@ -190,7 +190,7 @@ test("runAutoHealCheck enforces cooldown so persistent fail-closed outages do no
 
 test("handleScheduledEvent skips duplicate dispatch when update or prune is already in_progress", async () => {
   const dispatched = [];
-  const nowMs = Date.UTC(2026, 11, 25, 12, 5, 0);
+  const nowMs = Date.UTC(2026, 12, 25, 12, 5, 0);
   const freshMeta = { ...SAMPLE_META, last_updated_unix: Math.floor(nowMs / 1000) - 120 };
   const fakeFetch = async (url) => {
     if (url.includes("raw.githubusercontent.com")) {
