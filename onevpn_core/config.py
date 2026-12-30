@@ -110,7 +110,7 @@ GEO_MAX_RETRIES = int(os.environ.get("GEO_MAX_RETRIES", "4"))
 GEO_MIN_INTERVAL = float(os.environ.get("GEO_MIN_INTERVAL", "4.2"))
 
 MAX_OVPN_BYTES = 256 * 1024
-APPROVED_SOURCES = frozenset({"vpngate", "riseup", "coopvpn", "autoovpn", "computerandmobile", "vpnbook"})
+APPROVED_SOURCES = frozenset({"vpngate", "riseup", "coopvpn", "autoovpn", "computerandmobile", "vpnbook", "vpnjantit"})
 SHARED_INFRA_SOURCES = frozenset({"riseup", "coopvpn"})
 CONFIG_PATH_RE = re.compile(r"^configs/[A-Za-z0-9._-]+\.ovpn$")
 

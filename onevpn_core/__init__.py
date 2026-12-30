@@ -1,6 +1,6 @@
 """Modular core package for OneVpnServer collection, verification, and bundle publishing."""
 
-from . import bundle, computerandmobile, config, e2e, geoip, history, net, ovpn, pipeline, probing, providers, vpnbook
+from . import bundle, computerandmobile, config, e2e, geoip, history, net, ovpn, pipeline, probing, providers, vpnbook, vpnjantit
 
 __all__ = [
     "bundle",
@@ -15,4 +15,5 @@ __all__ = [
     "probing",
     "providers",
     "vpnbook",
+    "vpnjantit",
 ]

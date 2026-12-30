@@ -7,6 +7,8 @@ import csv
 from datetime import timezone
 import gzip
 import hashlib
+import html
+import io
 from io import BytesIO, StringIO
 import ipaddress
 import json
@@ -42,6 +44,7 @@ from onevpn_core import (
     probing as _probing,
     providers as _providers,
     vpnbook as _vpnbook,
+    vpnjantit as _vpnjantit,
 )
 
 _SUBMODULES = (
@@ -51,6 +54,7 @@ _SUBMODULES = (
     _ovpn,
     _providers,
     _vpnbook,
+    _vpnjantit,
     _probing,
     _geoip,
     _e2e,
