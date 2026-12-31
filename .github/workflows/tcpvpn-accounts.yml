@@ -17,7 +17,7 @@ on:
         default: 'false'
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: provision-tcpvpn-accounts
@@ -57,6 +57,41 @@ jobs:
           TCPVPN_PROVISION_LIMIT: ${{ inputs.limit || '0' }}
           TCPVPN_DRY_RUN: ${{ inputs.dry_run }}
         run: python tcpvpn_provision.py 2>&1 | tee tcpvpn-provision.log; exit ${PIPESTATUS[0]}
+
+      - name: Commit generated TCPVPN accounts to main
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f tcpvpn_accounts.json ]; then
+            echo "No tcpvpn_accounts.json produced; skipping commit."
+            exit 0
+          fi
+          AUTH_HEADER=$(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 | tr -d '\n')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}" \
+              git fetch origin main --depth=1
+            git checkout -B main FETCH_HEAD
+            git add tcpvpn_accounts.json
+            if git diff --cached --quiet; then
+              echo "tcpvpn_accounts.json is already up to date."
+              exit 0
+            fi
+            git commit -m "chore: update TCPVPN provisioned accounts"
+            if GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}" \
+              git push origin HEAD:main; then
+              exit 0
+            fi
+            echo "accounts commit race on attempt ${attempt}; retrying..."
+            sleep 2
+          done
+          echo "::warning::could not commit tcpvpn_accounts.json after 3 attempts."
 
       - name: Upload provisioning log
         if: always()
