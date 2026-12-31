@@ -196,6 +196,8 @@ class SafetyGuardAndCollectorAuditTests(unittest.TestCase):
                  mock.patch.object(fetch_servers, "fetch_autoovpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_computerandmobile", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_vpnbook", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_vpnjantit", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_tcpvpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "OUTPUT_DIR", out_dir), \
                  mock.patch.object(fetch_servers, "MIN_SERVERS_THRESHOLD", 5), \
                  mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=False), \
@@ -243,6 +245,8 @@ class SafetyGuardAndCollectorAuditTests(unittest.TestCase):
                  mock.patch.object(fetch_servers, "fetch_autoovpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_computerandmobile", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_vpnbook", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_vpnjantit", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_tcpvpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "check_server_health", return_value=(True, 35)), \
                  mock.patch.object(fetch_servers, "OUTPUT_DIR", out_dir), \
                  mock.patch.dict(
@@ -402,6 +406,7 @@ class WorkflowConfigurationTests(unittest.TestCase):
         self.assertIn("for attempt in 1 2 3", readme_wf)
         self.assertNotIn("sleep 2\n          done\n          exit 1", update_wf)
         self.assertNotIn("sleep 2\n          done\n          exit 1", prune_wf)
+
 
 
 class RollbackDataTests(unittest.TestCase):
@@ -632,6 +637,8 @@ class PipelineOrderAuditFixTests(unittest.TestCase):
                  mock.patch.object(fetch_servers, "fetch_autoovpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_computerandmobile", return_value=[]), \
                  mock.patch.object(fetch_servers, "fetch_vpnbook", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_vpnjantit", return_value=[]), \
+                 mock.patch.object(fetch_servers, "fetch_tcpvpn", return_value=[]), \
                  mock.patch.object(fetch_servers, "check_server_health", side_effect=fake_health), \
                  mock.patch.object(fetch_servers, "run_end_to_end_checks", side_effect=fake_run_e2e), \
                  mock.patch.object(fetch_servers, "enrich_with_geoip", return_value={}), \
@@ -795,3 +802,6 @@ class PipelineOrderAuditFixTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
