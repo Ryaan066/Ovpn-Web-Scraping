@@ -9,13 +9,17 @@ Real site flow (tcpvpn.com):
   3. Config download posts `server=<host>`, `nama=<host>`, `port=<port>`,
      `downloadconfig=` to /download-config/generate-config.php.
 
+Username/password are generated automatically per server when
+TCPVPN_VPN_USER / TCPVPN_VPN_PASS are not set, and are saved to
+``tcpvpn_accounts.json`` so the collector can reuse them.
+
 Captcha: the browser clicks the reCAPTCHA checkbox itself (like
 vpnjantit_provision.py). No external captcha API is used.
 
-Env vars:
+Env vars (all optional):
   TCPVPN_SITE_USER / TCPVPN_SITE_PASS  - optional point-account login.
-  TCPVPN_VPN_USER / TCPVPN_VPN_PASS    - base username (4-12 alnum) / password
-                                         (4-12 alnum) to create per server.
+  TCPVPN_VPN_USER / TCPVPN_VPN_PASS    - fixed username/password (4-12 alnum);
+                                         if empty, random ones are generated.
   TCPVPN_PROVISION_SERVERS             - comma-separated server ids (optional).
   TCPVPN_PROVISION_LIMIT               - max servers this run (0 = all).
   TCPVPN_DRY_RUN                       - "1" lists discovered servers only.
@@ -27,6 +31,7 @@ import html
 import json
 import os
 import re
+import secrets
 import sys
 import time
 
@@ -43,6 +48,7 @@ DRY_RUN = os.environ.get("TCPVPN_DRY_RUN", "").strip().lower() in {"1", "true", 
 DOWNLOAD_PORTS = [443, 1194, 143]
 
 _ALNUM_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
+_ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 _TOKEN_JS = (
     "var e = document.querySelector('[name=\"g-recaptcha-response\"]');"
@@ -57,6 +63,14 @@ def _visible_text(raw_html: str) -> str:
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html or "", flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def _generate_creds() -> tuple[str, str]:
+    username = "tv" + "".join(secrets.choice("0123456789") for _ in range(6))
+    while True:
+        password = "".join(secrets.choice(_ALNUM) for _ in range(10))
+        if any(c.isdigit() for c in password) and any(c.isalpha() for c in password):
+            return username, password
 
 
 def _click_recaptcha_widget(sb) -> bool:
@@ -270,17 +284,31 @@ def _save_accounts(accounts: list) -> None:
         print(f"TCPVPN provision: could not write accounts file: {exc}")
 
 
+def _existing_account(accounts: list, server: dict):
+    sid = str(server["id"])
+    host = server["host"].strip().lower()
+    for record in accounts:
+        if not isinstance(record, dict):
+            continue
+        if str(record.get("server_id") or "") == sid:
+            return record
+        if str(record.get("host") or "").strip().lower() == host:
+            return record
+    return None
+
+
 def main() -> int:
     site_user = os.environ.get("TCPVPN_SITE_USER", "").strip()
     site_pass = os.environ.get("TCPVPN_SITE_PASS", "").strip()
     vpn_user = os.environ.get("TCPVPN_VPN_USER", "").strip()
     vpn_pass = os.environ.get("TCPVPN_VPN_PASS", "").strip()
-    if not vpn_user or not vpn_pass:
-        print("TCPVPN provision: missing TCPVPN_VPN_USER / TCPVPN_VPN_PASS.")
+    if bool(vpn_user) != bool(vpn_pass):
+        print("TCPVPN provision: give both TCPVPN_VPN_USER and TCPVPN_VPN_PASS, or leave both empty.")
         return 1
-    if not _ALNUM_RE.fullmatch(vpn_user) or not _ALNUM_RE.fullmatch(vpn_pass):
+    if vpn_user and (not _ALNUM_RE.fullmatch(vpn_user) or not _ALNUM_RE.fullmatch(vpn_pass)):
         print("TCPVPN provision: username/password must be 4-12 alphanumeric.")
         return 1
+    creds_mode = "fixed" if vpn_user else "auto-generated"
 
     servers = discover_servers()
     print(f"TCPVPN provision: discovered {len(servers)} server(s).")
@@ -294,7 +322,7 @@ def main() -> int:
     if not servers:
         print("TCPVPN provision: no target servers.")
         return 1
-    print(f"TCPVPN provision: target {len(servers)} server(s), username={vpn_user}, mode=browser-click")
+    print(f"TCPVPN provision: target {len(servers)} server(s), creds={creds_mode}, mode=browser-click")
     if DRY_RUN:
         for s in servers:
             print(f"DRY-RUN server: id={s['id']} host={s['host']} page={s['page']}")
@@ -320,8 +348,15 @@ def main() -> int:
         for index, server in enumerate(servers, 1):
             if hit_limit:
                 break
+            existing = _existing_account(accounts, server)
+            if existing and existing.get("username") and existing.get("password"):
+                username, password = existing["username"], existing["password"]
+            elif vpn_user:
+                username, password = vpn_user, vpn_pass
+            else:
+                username, password = _generate_creds()
             try:
-                status = create_account(sb, server, vpn_user, vpn_pass)
+                status = create_account(sb, server, username, password)
             except Exception as exc:
                 status = f"FAIL:exception:{str(exc)[:120]}"
             download_status = ""
@@ -331,15 +366,21 @@ def main() -> int:
                     path, download_status = download_config(session, server)
                 except Exception as exc:
                     path, download_status = "", f"FAIL:download_error:{str(exc)[:80]}"
-                accounts.append({
+                record = {
                     "server_id": server["id"],
                     "host": server["host"],
                     "country": server["country"],
-                    "username": vpn_user,
-                    "password": vpn_pass,
-                    "config": path,
+                    "username": username,
+                    "password": password,
+                    "status": status,
+                    "config": path or (existing.get("config", "") if existing else ""),
                     "download": download_status,
-                })
+                    "updated_unix": int(time.time()),
+                }
+                if existing is not None:
+                    existing.update(record)
+                else:
+                    accounts.append(record)
                 _save_accounts(accounts)
             else:
                 failed += 1
