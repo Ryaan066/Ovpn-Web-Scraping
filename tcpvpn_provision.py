@@ -32,15 +32,8 @@ import time
 
 import requests
 
-from onevpn_core.tcpvpn import BASE_URL, _fetch_text
+from onevpn_core.tcpvpn import BASE_URL, discover_servers
 
-COUNTRY_PAGES = [
-    BASE_URL + "/vpn-server-continent-asia",
-    BASE_URL + "/free-vpn-server-continent-europe",
-    BASE_URL + "/free-vpn-server-continent-america",
-    BASE_URL + "/free-vpn-server-continent-australia",
-    BASE_URL + "/free-vpn-africa-server",
-]
 CREATE_POST_URL = BASE_URL + "/create-secure-vpn-account"
 DOWNLOAD_POST_URL = BASE_URL + "/download-config/generate-config.php"
 LOGIN_URL = BASE_URL + "/login-point"
@@ -50,7 +43,6 @@ DRY_RUN = os.environ.get("TCPVPN_DRY_RUN", "").strip().lower() in {"1", "true", 
 DOWNLOAD_PORTS = [443, 1194, 143]
 
 _ALNUM_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
-_COUNTRY_LINK_RE = re.compile(r'href=["\']https://tcpvpn\.com/(vpn-server-[A-Za-z0-9_-]+)["\']', re.I)
 
 _TOKEN_JS = (
     "var e = document.querySelector('[name=\"g-recaptcha-response\"]');"
@@ -65,53 +57,6 @@ def _visible_text(raw_html: str) -> str:
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html or "", flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return re.sub(r"\s+", " ", html.unescape(text)).strip()
-
-
-def discover_servers() -> list[dict]:
-    """Return [{'id','host','country','page'}] discovered from tcpvpn country pages."""
-    country_pages = []
-    seen_pages = set()
-    for hub in COUNTRY_PAGES:
-        try:
-            hub_html = _fetch_text(hub, f"TCPVPN {hub}")
-        except Exception as exc:
-            print(f"TCPVPN discover: hub failed ({hub}): {exc}")
-            continue
-        for match in _COUNTRY_LINK_RE.finditer(hub_html or ""):
-            slug = match.group(1)
-            url = BASE_URL + "/" + slug
-            if url not in seen_pages:
-                seen_pages.add(url)
-                country_pages.append(url)
-    servers = []
-    seen_ids = set()
-    for page in country_pages:
-        try:
-            page_html = _fetch_text(page, f"TCPVPN {page}")
-        except Exception as exc:
-            print(f"TCPVPN discover: page failed ({page}): {exc}")
-            continue
-        for match in re.finditer(
-            r"(?is)<form[^>]*action=['\"]https://tcpvpn\.com/create-secure-vpn-account['\"][^>]*>\s*"
-            r"<input[^>]*name=['\"]server['\"][^>]*value=['\"](\d+)['\"]",
-            page_html or "",
-        ):
-            server_id = match.group(1)
-            if server_id in seen_ids:
-                continue
-            context = (page_html or "")[max(0, match.start() - 2500):match.start()]
-            host_match = re.search(r"IP VPN:\s*</strong>\s*([A-Za-z0-9.-]+)", context)
-            host = host_match.group(1) if host_match else ""
-            if not host:
-                host_match = re.search(r"IP VPN[^A-Za-z0-9]+([A-Za-z0-9.-]+\.tcpvpn\.com)", context)
-                host = host_match.group(1) if host_match else ""
-            title_match = re.findall(r"<h3[^>]*>(.*?)</h3>", context, flags=re.S)
-            country = _visible_text(title_match[-1]) if title_match else ""
-            if not host:
-                continue
-            seen_ids.add(server_id)
-            servers.append({"id": server_id, "host": host, "country": country, "page": page})
-    return servers
 
 
 def _click_recaptcha_widget(sb) -> bool:
