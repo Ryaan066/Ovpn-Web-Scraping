@@ -1,26 +1,51 @@
-"""TCPVPN free OpenVPN profile collector (tcpvpn.com)."""
+"""TCPVPN free OpenVPN profile collector (tcpvpn.com).
 
-import io
+Server list comes from the public tcpvpn.com country pages. Config files come
+from local .ovpn files in ``tcpvpn_configs/`` (downloaded by hand from the site)
+or, as a fallback, from the site's config generator endpoint.
+
+Per-server accounts are read from, in order:
+  1. env ``TCPVPN_ACCOUNTS_JSON`` (JSON object or list),
+  2. file ``TCPVPN_ACCOUNTS_FILE`` (default ``tcpvpn_accounts.json``),
+  3. env ``TCPVPN_VPN_USER`` / ``TCPVPN_VPN_PASS`` as a shared ``default`` account.
+
+JSON object format: ``{"default": {"username": "...", "password": "..."},
+"sg-svpn.tcpvpn.com": {"username": "...", "password": "..."}, "334": {...}}``.
+JSON list format: ``[{"host": "sg-svpn.tcpvpn.com", "server_id": "334",
+"username": "...", "password": "..."}]``.
+"""
+
+import json
 import os
 import re
-import zipfile
+
 import requests
 
 from .config import HEADERS, MAX_OVPN_BYTES, REMOTE_RE
-from .net import normalize_country_code
 from .providers import _assert_safe_leap_response, _looks_like_ovpn_config, _validate_leap_https_url
 
 BASE_URL = "https://tcpvpn.com"
 MAX_PAGE_BYTES = 4 * 1024 * 1024
-MAX_ARCHIVE_BYTES = 512 * 1024
-MAX_ARCHIVE_UNCOMPRESSED_BYTES = 4 * 1024 * 1024
 MAX_SERVERS = int(os.environ.get("TCPVPN_MAX_SERVERS", "500"))
-TCPVPN_VPN_USER = os.environ.get("TCPVPN_VPN_USER", "").strip()
-TCPVPN_VPN_PASS = os.environ.get("TCPVPN_VPN_PASS", "").strip()
+CONFIG_DIR = os.environ.get("TCPVPN_CONFIG_DIR", "tcpvpn_configs")
+ACCOUNTS_FILE = os.environ.get("TCPVPN_ACCOUNTS_FILE", "tcpvpn_accounts.json")
+DOWNLOAD_PORTS = [443, 1194, 143]
 
+COUNTRY_HUBS = [
+    BASE_URL + "/vpn-server-continent-asia",
+    BASE_URL + "/free-vpn-server-continent-europe",
+    BASE_URL + "/free-vpn-server-continent-america",
+    BASE_URL + "/free-vpn-server-continent-australia",
+    BASE_URL + "/free-vpn-africa-server",
+]
+CREATE_POST_URL = BASE_URL + "/create-secure-vpn-account"
+DOWNLOAD_POST_URL = BASE_URL + "/download-config/generate-config.php"
+LOGIN_URL = BASE_URL + "/login-point"
+CREATE_URL_TEMPLATE = BASE_URL + "/create-secure-vpn-account?server={code}"
+
+_COUNTRY_LINK_RE = re.compile(r'href=["\']https://tcpvpn\.com/(vpn-server-[A-Za-z0-9_-]+)["\']', re.I)
+_CREATE_LINK_RE = re.compile(r'href=["\']([^"\']*create[^"\']*account[^"\']*)["\']', re.I)
 _DOWNLOAD_RE = re.compile(r"https?://tcpvpn\.com/download-config/[^\s\"'<>]+", re.IGNORECASE)
-_PAGE_LINK_RE = re.compile(r"https?://tcpvpn\.com/[A-Za-z0-9_./-]+", re.IGNORECASE)
-_COUNTRY_PREFIXES = ("vpn-server-", "free-vpn-", "best-vpn-server-", "free-vpn-server-")
 
 
 def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
@@ -35,162 +60,260 @@ def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
 
 
 def list_tcpvpn_pages() -> list[str]:
-    """Return deduplicated tcpvpn server-page URLs discovered from the homepage and continent pages."""
+    """Return deduplicated tcpvpn country server-page URLs."""
     pages = []
     seen = set()
-    seed_urls = [BASE_URL + "/"]
-    # First pass: collect continent/region hub pages from the homepage.
-    hub_pages = []
-    try:
-        html_text = _fetch_text(BASE_URL + "/", "TCPVPN homepage")
-    except Exception as exc:
-        print(f"TCPVPN listing error (homepage): {exc}")
-        html_text = ""
-    for match in _PAGE_LINK_RE.finditer(html_text or ""):
-        url = match.group(0).rstrip(".,)")
-        lower = url.lower()
-        if not any(token in lower for token in ("vpn-server", "free-vpn", "best-vpn-server", "continent", "africa")):
-            continue
-        if url in seen:
-            continue
-        seen.add(url)
-        if any(token in lower for token in ("continent", "africa", "sgdo")):
-            hub_pages.append(url)
-        else:
-            pages.append(url)
-    # Second pass: collect country pages from each hub.
-    for hub in hub_pages:
+    for hub in COUNTRY_HUBS:
         try:
             hub_html = _fetch_text(hub, f"TCPVPN {hub}")
         except Exception as exc:
             print(f"TCPVPN listing error ({hub}): {exc}")
             continue
-        for match in _PAGE_LINK_RE.finditer(hub_html or ""):
-            url = match.group(0).rstrip(".,)")
-            lower = url.lower()
-            if not any(token in lower for token in ("vpn-server", "free-vpn", "best-vpn-server")):
-                continue
-            if url in seen:
-                continue
-            seen.add(url)
-            pages.append(url)
+        for match in _COUNTRY_LINK_RE.finditer(hub_html or ""):
+            url = BASE_URL + "/" + match.group(1)
+            if url not in seen:
+                seen.add(url)
+                pages.append(url)
     return pages
 
 
-def _country_from_url(url: str) -> str:
-    slug = url.rstrip("/").split("/")[-1].lower()
-    for prefix in _COUNTRY_PREFIXES:
-        if slug.startswith(prefix):
-            slug = slug[len(prefix):]
-            break
-    slug = slug.replace("-", " ").replace("_", " ").strip()
-    return slug.title() if slug else "Unknown"
+def _visible_text(raw_html: str) -> str:
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html or "", flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
-def _fetch_profiles(url: str, page_url: str, timeout_sec: float = 30.0) -> list[tuple[str, str]]:
-    """Download a tcpvpn config zip and return its .ovpn members as (name, text)."""
-    _validate_leap_https_url(url, "TCPVPN download")
-    resp = requests.get(url, headers={**HEADERS, "Referer": page_url}, timeout=(8, timeout_sec), verify=True)
-    if resp.status_code != 200:
-        return []
-    _assert_safe_leap_response(resp, "TCPVPN download")
-    if len(resp.content) > MAX_ARCHIVE_BYTES:
-        return []
-    members = []
-    total_uncompressed = 0
+def discover_servers() -> list[dict]:
+    """Return [{'id','host','country','page'}] from tcpvpn country pages."""
+    servers = []
+    seen_ids = set()
+    for page in list_tcpvpn_pages():
+        try:
+            page_html = _fetch_text(page, f"TCPVPN {page}")
+        except Exception as exc:
+            print(f"TCPVPN listing error ({page}): {exc}")
+            continue
+        for match in re.finditer(
+            r"(?is)<form[^>]*action=['\"]https://tcpvpn\.com/create-secure-vpn-account['\"][^>]*>\s*"
+            r"<input[^>]*name=['\"]server['\"][^>]*value=['\"](\d+)['\"]",
+            page_html or "",
+        ):
+            server_id = match.group(1)
+            if server_id in seen_ids:
+                continue
+            context = (page_html or "")[max(0, match.start() - 2500):match.start()]
+            host_match = re.search(r"IP VPN:\s*</strong>\s*([A-Za-z0-9.-]+)", context)
+            host = host_match.group(1) if host_match else ""
+            if not host:
+                host_match = re.search(r"IP VPN[^A-Za-z0-9]+([A-Za-z0-9.-]+\.tcpvpn\.com)", context)
+                host = host_match.group(1) if host_match else ""
+            title_match = re.findall(r"<h3[^>]*>(.*?)</h3>", context, flags=re.S)
+            country = _visible_text(title_match[-1]) if title_match else ""
+            if not host:
+                continue
+            seen_ids.add(server_id)
+            servers.append({"id": server_id, "host": host, "country": country, "page": page})
+    return servers
+
+
+def _parse_accounts_payload(payload) -> dict:
+    accounts = {}
+
+    def add(key, username, password):
+        key = str(key or "").strip().lower()
+        username = str(username or "").strip()
+        password = str(password or "").strip()
+        if key and username and password:
+            accounts[key] = (username, password)
+
+    if isinstance(payload, dict):
+        items = payload.get("accounts") if isinstance(payload.get("accounts"), list) else None
+        if items is not None:
+            payload = items
+        else:
+            for key, value in payload.items():
+                if isinstance(value, dict):
+                    add(key, value.get("username"), value.get("password"))
+        return accounts
+    if isinstance(payload, list):
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            username, password = item.get("username"), item.get("password")
+            host = str(item.get("host") or "").strip().lower()
+            server_id = str(item.get("server_id") or "").strip()
+            if host:
+                add(host, username, password)
+            if server_id:
+                add("id:" + server_id, username, password)
+            if not host and not server_id:
+                add("default", username, password)
+    return accounts
+
+
+def _load_accounts() -> dict:
+    accounts = {}
+    raw = os.environ.get("TCPVPN_ACCOUNTS_JSON", "").strip()
+    if raw:
+        try:
+            accounts.update(_parse_accounts_payload(json.loads(raw)))
+        except Exception as exc:
+            print(f"TCPVPN accounts JSON error: {exc}")
     try:
-        with zipfile.ZipFile(io.BytesIO(resp.content)) as archive:
-            for info in archive.infolist():
-                if info.is_dir() or not info.filename.lower().endswith(".ovpn"):
-                    continue
-                total_uncompressed += info.file_size
-                if info.file_size > MAX_OVPN_BYTES or total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
-                    continue
-                text = archive.read(info).decode("utf-8", errors="ignore")
-                text = (
-                    text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip()
-                    + "\n"
-                )
-                if not _looks_like_ovpn_config(text):
-                    continue
-                members.append((info.filename.rsplit("/", 1)[-1], text))
-    except (zipfile.BadZipFile, OSError, ValueError):
-        return []
-    return members
+        with open(ACCOUNTS_FILE, "r", encoding="utf-8") as fh:
+            accounts.update(_parse_accounts_payload(json.load(fh)))
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        print(f"TCPVPN accounts file error: {exc}")
+    user = os.environ.get("TCPVPN_VPN_USER", "").strip()
+    password = os.environ.get("TCPVPN_VPN_PASS", "").strip()
+    if user and password and "default" not in accounts:
+        accounts["default"] = (user, password)
+    return accounts
+
+
+def _creds_for(accounts: dict, host: str, server_id: str = "") -> tuple[str, str]:
+    for key in (host.strip().lower(), ("id:" + server_id) if server_id else "", "default"):
+        if key and key in accounts:
+            return accounts[key]
+    return "", ""
+
+
+def _load_local_profiles() -> list[tuple[str, str]]:
+    profiles = []
+    try:
+        entries = sorted(os.listdir(CONFIG_DIR))
+    except FileNotFoundError:
+        return profiles
+    except Exception as exc:
+        print(f"TCPVPN config dir error: {exc}")
+        return profiles
+    for name in entries:
+        if not name.lower().endswith(".ovpn"):
+            continue
+        path = os.path.join(CONFIG_DIR, name)
+        try:
+            if os.path.getsize(path) > MAX_OVPN_BYTES:
+                continue
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                text = fh.read()
+        except Exception as exc:
+            print(f"TCPVPN config read error ({name}): {exc}")
+            continue
+        text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip() + "\n"
+        if not _looks_like_ovpn_config(text):
+            continue
+        profiles.append((name.rsplit("/", 1)[-1], text))
+    return profiles
+
+
+def _download_generated_config(server: dict) -> tuple[str, str]:
+    """POST the site config generator. Returns (ovpn_text, error)."""
+    last_error = ""
+    for port in DOWNLOAD_PORTS:
+        try:
+            resp = requests.post(
+                DOWNLOAD_POST_URL,
+                data={
+                    "server": server["host"],
+                    "nama": server["host"],
+                    "port": str(port),
+                    "downloadconfig": "",
+                },
+                headers={**HEADERS, "Referer": CREATE_POST_URL},
+                timeout=25,
+                verify=True,
+            )
+        except Exception as exc:
+            last_error = f"request_error:{str(exc)[:80]}"
+            continue
+        if resp.status_code != 200:
+            last_error = f"HTTP {resp.status_code}"
+            continue
+        text = resp.content.decode("utf-8", errors="ignore")
+        text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip() + "\n"
+        if _looks_like_ovpn_config(text):
+            return text, ""
+        last_error = "not_ovpn"
+    return "", "FAIL:download:" + (last_error or "unknown")
+
+
+def _endpoint_from_text(text: str):
+    host_match = REMOTE_RE.search(text)
+    if not host_match:
+        return None
+    host = host_match.group(1).strip().lower()
+    try:
+        port = int(host_match.group(2))
+    except (TypeError, ValueError):
+        return None
+    if not host or not (1 <= port <= 65535):
+        return None
+    proto = host_match.group(3).lower() if host_match.group(3) else ""
+    proto = "tcp" if proto.startswith("tcp") else "udp"
+    return host, port, proto
 
 
 def fetch_tcpvpn() -> list[dict]:
-    """Collect TCPVPN free OpenVPN profiles from downloadable config zips."""
+    """Collect TCPVPN OpenVPN profiles using local configs or the site generator."""
     candidates = []
     seen_endpoints = set()
     try:
-        pages = list_tcpvpn_pages()
-        if not pages:
-            print("TCPVPN: no server pages found; skipping.")
-            return candidates
-        for page_url in pages:
+        servers = discover_servers()
+        by_host = {s["host"].strip().lower(): s for s in servers}
+        accounts = _load_accounts()
+        print(f"TCPVPN: discovered {len(servers)} server(s), {len(accounts)} account key(s).")
+
+        profile_list = []  # (name, text, server_or_none)
+        local_profiles = _load_local_profiles()
+        if local_profiles:
+            print(f"TCPVPN: using {len(local_profiles)} local config file(s) from {CONFIG_DIR}/")
+            for name, text in local_profiles:
+                endpoint = _endpoint_from_text(text)
+                server = by_host.get(endpoint[0]) if endpoint else None
+                profile_list.append((name, text, server))
+        else:
+            for server in servers:
+                if len(profile_list) >= MAX_SERVERS:
+                    break
+                text, error = _download_generated_config(server)
+                if text:
+                    profile_list.append((server["host"], text, server))
+                elif error:
+                    print(f"TCPVPN config download failed ({server['host']}): {error}")
+
+        for name, ovpn_text, server in profile_list:
             if len(candidates) >= MAX_SERVERS:
                 break
-            country = _country_from_url(page_url)
-            try:
-                page_html = _fetch_text(page_url, f"TCPVPN {page_url} listing")
-            except Exception as exc:
-                print(f"TCPVPN listing error ({page_url}): {exc}")
+            endpoint = _endpoint_from_text(ovpn_text)
+            if not endpoint:
                 continue
-            download_urls = []
-            seen_urls = set()
-            for match in _DOWNLOAD_RE.finditer(page_html or ""):
-                u = match.group(0)
-                if u in seen_urls:
-                    continue
-                seen_urls.add(u)
-                download_urls.append(u)
-            for download_url in download_urls:
-                if len(candidates) >= MAX_SERVERS:
-                    break
-                try:
-                    profiles = _fetch_profiles(download_url, page_url)
-                except Exception as exc:
-                    print(f"TCPVPN download error ({download_url}): {exc}")
-                    continue
-                for _, ovpn_text in profiles:
-                    if len(candidates) >= MAX_SERVERS:
-                        break
-                    host_match = REMOTE_RE.search(ovpn_text)
-                    if not host_match:
-                        continue
-                    host = host_match.group(1).strip().lower()
-                    try:
-                        port = int(host_match.group(2))
-                    except (TypeError, ValueError):
-                        continue
-                    if not host or not (1 <= port <= 65535):
-                        continue
-                    proto = host_match.group(3).lower() if host_match.group(3) else ""
-                    if not proto:
-                        proto = "udp"
-                    proto = "tcp" if proto.startswith("tcp") else "udp"
-                    ep_key = (host, port, proto)
-                    if ep_key in seen_endpoints:
-                        continue
-                    seen_endpoints.add(ep_key)
+            host, port, proto = endpoint
+            ep_key = (host, port, proto)
+            if ep_key in seen_endpoints:
+                continue
+            seen_endpoints.add(ep_key)
 
-                    requires_auth = bool(
-                        re.search(r"(?im)^\s*(?:--)?auth-user-pass(?:\s|$)", ovpn_text)
-                    )
-                    has_creds = bool(TCPVPN_VPN_USER and TCPVPN_VPN_PASS)
-                    candidates.append({
-                        "speed_mbps": 0.0,
-                        "ovpn_text": ovpn_text,
-                        "country": country or "Unknown",
-                        "country_code": "XX",
-                        "source": "tcpvpn",
-                        "username": TCPVPN_VPN_USER if (requires_auth and has_creds) else "",
-                        "password": TCPVPN_VPN_PASS if (requires_auth and has_creds) else "",
-                        "requires_auth": requires_auth,
-                        "publishable": (not requires_auth) or has_creds,
-                    })
-        print(f"TCPVPN: collected {len(candidates)} OpenVPN profiles from {len(pages)} pages")
+            server_id = server["id"] if server else ""
+            country = server["country"] if server else ""
+            requires_auth = bool(
+                re.search(r"(?im)^\s*(?:--)?auth-user-pass(?:\s|$)", ovpn_text)
+            )
+            username, password = _creds_for(accounts, host, server_id)
+            has_creds = bool(username and password)
+            candidates.append({
+                "speed_mbps": 0.0,
+                "ovpn_text": ovpn_text,
+                "country": country or "Unknown",
+                "country_code": "XX",
+                "source": "tcpvpn",
+                "username": username if (requires_auth and has_creds) else "",
+                "password": password if (requires_auth and has_creds) else "",
+                "requires_auth": requires_auth,
+                "publishable": (not requires_auth) or has_creds,
+            })
+        print(f"TCPVPN: collected {len(candidates)} OpenVPN profiles from {len(servers)} servers")
     except Exception as exc:
         print(f"TCPVPN Error: {exc}")
     return candidates
