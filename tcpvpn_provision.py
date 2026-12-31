@@ -1,34 +1,26 @@
-"""Provision TCPVPN free OpenVPN accounts (one per server) with reCAPTCHA v2.
+"""Provision TCPVPN free OpenVPN accounts (one per server) with a headed UC browser.
 
 TCPVPN requires a separate account per VPN server. Account creation is gated by
 reCAPTCHA v2 and a per-IP daily limit of 3 accounts, so run in small batches.
 
-Captcha solving modes (priority order):
-  - self-hosted universal-captcha-solver: set CAPTCHA_SOLVER_URL (e.g.
-    http://127.0.0.1:5050) and optional CAPTCHA_API_KEY. Free, runs locally.
-  - 2captcha (automated): set TWOCAPTCHA_API_KEY. Paid.
-  - manual (headed browser): leave both empty; solve the captcha in the opened
-    browser window within TCPVPN_MANUAL_TIMEOUT seconds.
+Captcha: the browser clicks the reCAPTCHA checkbox itself (same approach as
+vpnjantit_provision.py). No external captcha API is used.
 
 Env vars:
   TCPVPN_VPN_USER / TCPVPN_VPN_PASS   - VPN credentials to create (4-12 alnum).
   TCPVPN_PROVISION_SERVERS            - comma-separated server ids (optional).
   TCPVPN_PROVISION_LIMIT              - max servers this run (0 = all).
   TCPVPN_CREATE_URL_TEMPLATE          - URL template with {code} (optional).
-  TCPVPN_RECAPTCHA_SITE_KEY          - reCAPTCHA v2 site key (optional).
-  TWOCAPTCHA_API_KEY                 - 2captcha API key (optional).
-  CAPTCHA_SOLVER_URL                 - local universal-captcha-solver URL (optional).
-  CAPTCHA_API_KEY                    - solver X-API-Key, if configured (optional).
-  TCPVPN_MANUAL_TIMEOUT              - seconds to wait for manual solve (default 120).
-  TCPVPN_PROVISIONED_FILE            - path to skip-list file (default tcpvpn_provisioned.txt).
-  TCPVPN_DRY_RUN                    - if "1", only discover/print server ids.
+  TCPVPN_RECAPTCHA_SITE_KEY           - reCAPTCHA v2 site key (optional, unused by click flow).
+  TCPVPN_PROVISIONED_FILE             - path to skip-list file (default tcpvpn_provisioned.txt).
+  TCPVPN_DRY_RUN                      - if "1", only discover/print server ids.
 """
 
+import html
 import os
 import re
 import sys
 import time
-import json
 
 from onevpn_core.tcpvpn import list_tcpvpn_pages, BASE_URL
 
@@ -36,22 +28,27 @@ CREATE_URL_TEMPLATE = os.environ.get(
     "TCPVPN_CREATE_URL_TEMPLATE",
     "https://tcpvpn.com/create-secure-vpn-account?server={code}",
 )
-SITE_KEY = os.environ.get(
-    "TCPVPN_RECAPTCHA_SITE_KEY",
-    "6LdheJgUAAAAACNb49uZlcaY8ibS0rcYZ0NZQaGT",
-)
-MANUAL_TIMEOUT = int(os.environ.get("TCPVPN_MANUAL_TIMEOUT", "120") or "120")
 PROVISIONED_FILE = os.environ.get("TCPVPN_PROVISIONED_FILE", "tcpvpn_provisioned.txt")
-TWO_CAPTCHA_KEY = os.environ.get("TWOCAPTCHA_API_KEY", "").strip()
-CAPTCHA_SOLVER_URL = os.environ.get("CAPTCHA_SOLVER_URL", "").strip()
-CAPTCHA_API_KEY = os.environ.get("CAPTCHA_API_KEY", "").strip()
-if CAPTCHA_API_KEY.lower().startswith(("http://", "https://")):
-    # A URL was pasted by mistake; never send it as X-API-Key.
-    CAPTCHA_API_KEY = ""
 DRY_RUN = os.environ.get("TCPVPN_DRY_RUN", "").strip().lower() in {"1", "true", "yes"}
 
 _ALNUM_RE = re.compile(r"^[A-Za-z0-9]{4,12}$")
 _CREATE_LINK_RE = re.compile(r'href=["\']([^"\']*create[^"\']*account[^"\']*)["\']', re.I)
+
+_TOKEN_JS = (
+    "var e = document.querySelector('[name=\"g-recaptcha-response\"]');"
+    "return e ? e.value : '';"
+)
+_RECAPTCHA_WIDGET_JS = "return !!document.querySelector('.g-recaptcha, iframe[src*=\"recaptcha\"]');"
+
+GUI_CLICK_DELAY_SEC = 4.0
+WAIT_PER_ATTEMPT_SEC = 16.0
+MAX_ATTEMPTS = 3
+
+
+def _visible_text(raw_html: str) -> str:
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html or "", flags=re.S | re.I)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
 
 
 def _load_provisioned() -> set:
@@ -75,60 +72,89 @@ def _save_provisioned(code: str) -> None:
         print(f"TCPVPN provision: could not update skip-list: {exc}")
 
 
-def _solve_2captcha(site_key: str, page_url: str, api_key: str, timeout: int = 180) -> str:
-    import requests
-
-    resp = requests.post(
-        "https://2captcha.com/in.php",
-        data={
-            "key": api_key,
-            "method": "userrecaptcha",
-            "googlekey": site_key,
-            "pageurl": page_url,
-            "json": 1,
-        },
-        timeout=30,
-    )
-    data = resp.json()
-    if data.get("status") != 1:
-        raise RuntimeError(f"2captcha submit failed: {data.get('request')}")
-    task_id = data["request"]
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        time.sleep(5)
-        r = requests.get(
-            "https://2captcha.com/res.php",
-            params={"key": api_key, "action": "get", "id": task_id, "json": 1},
-            timeout=30,
+def _click_recaptcha_widget(sb) -> bool:
+    """Fallback: click the reCAPTCHA v2 checkbox via in-page JS + CDP mouse."""
+    iframe = None
+    for selector in ("iframe[src*='recaptcha']", "iframe[title*='reCAPTCHA']", "iframe"):
+        try:
+            iframe = sb.driver.find_element("css selector", selector)
+            break
+        except Exception:
+            iframe = None
+    if iframe is None:
+        return False
+    try:
+        rect = iframe.rect
+        # The checkbox sits near the left edge of the reCAPTCHA anchor iframe.
+        click_x = int(rect["x"] + 28)
+        click_y = int(rect["y"] + rect["height"] / 2)
+    except Exception:
+        click_x = click_y = 0
+    try:
+        sb.driver.switch_to.frame(iframe)
+        sb.driver.execute_script(
+            "var e=document.querySelector('#recaptcha-anchor,.recaptcha-checkbox-border,[role=checkbox],body');"
+            "if(e){e.click();}"
         )
-        d = r.json()
-        if d.get("status") == 1:
-            return d["request"]
-        if d.get("request") not in ("CAPCHA_NOT_READY",):
-            raise RuntimeError(f"2captcha poll failed: {d.get('request')}")
-    raise RuntimeError("2captcha timeout")
+        sb.driver.switch_to.parent_frame()
+    except Exception:
+        try:
+            sb.driver.switch_to.parent_frame()
+        except Exception:
+            pass
+    if click_x and click_y:
+        for event_type in ("mouseMoved", "mousePressed", "mouseReleased"):
+            try:
+                sb.driver.execute_cdp_cmd(
+                    "Input.dispatchMouseEvent",
+                    {
+                        "type": event_type,
+                        "x": click_x,
+                        "y": click_y,
+                        "button": "left",
+                        "clickCount": 1,
+                    },
+                )
+            except Exception:
+                break
+    return True
 
 
-def _solve_local_solver(page_url: str, site_key: str, timeout: int = 180) -> str:
-    """Solve reCAPTCHA v2 via a self-hosted universal-captcha-solver instance."""
-    import requests
+def _gui_click_captcha(sb) -> bool:
+    """Use SeleniumBase's OS-level (pyautogui) click for the reCAPTCHA checkbox."""
+    for method_name in ("uc_gui_click_captcha", "uc_gui_click_cf"):
+        method = getattr(sb.driver, method_name, None)
+        if method is None:
+            method = getattr(sb, method_name, None)
+        if method is None:
+            continue
+        try:
+            method()
+            return True
+        except Exception:
+            continue
+    return False
 
-    headers = {"Content-Type": "application/json"}
-    if CAPTCHA_API_KEY:
-        headers["X-API-Key"] = CAPTCHA_API_KEY
-    endpoint = CAPTCHA_SOLVER_URL.rstrip("/") + "/solve-recaptcha"
-    resp = requests.post(
-        endpoint,
-        json={"url": page_url, "sitekey": site_key},
-        headers=headers,
-        timeout=timeout,
-    )
-    resp.raise_for_status()
-    data = resp.json()
-    token = data.get("token") or ""
-    if not token:
-        raise RuntimeError(f"solver returned no token: {str(data)[:160]}")
-    return token
+
+def _wait_for_recaptcha(sb, timeout_sec: float = WAIT_PER_ATTEMPT_SEC) -> str:
+    deadline = time.monotonic() + timeout_sec
+    started = time.monotonic()
+    gui_clicked = False
+    while time.monotonic() < deadline:
+        try:
+            token = sb.execute_script(_TOKEN_JS) or ""
+        except Exception:
+            token = ""
+        if token:
+            return token
+        elapsed = time.monotonic() - started
+        if (not gui_clicked) and elapsed >= GUI_CLICK_DELAY_SEC:
+            # First try OS-level (pyautogui) click, which reCAPTCHA trusts more.
+            if not _gui_click_captcha(sb):
+                _click_recaptcha_widget(sb)
+            gui_clicked = True
+        time.sleep(0.5)
+    return ""
 
 
 def _discover_server_ids() -> list[str]:
@@ -142,8 +168,6 @@ def _discover_server_ids() -> list[str]:
         return ids
     for page_url in pages:
         try:
-            import requests
-            from onevpn_core.config import HEADERS
             from onevpn_core.tcpvpn import _fetch_text
 
             html_text = _fetch_text(page_url, f"TCPVPN {page_url}")
@@ -164,69 +188,39 @@ def _discover_server_ids() -> list[str]:
     return ids
 
 
-def _inject_recaptcha_token(sb, token: str) -> None:
-    sb.execute_script(
-        "var t=document.querySelector('[name=\"g-recaptcha-response\"]');"
-        "if(t){t.value=arguments[0]; t.innerHTML=arguments[0];}"
-        "var c=window.___grecaptcha_cfg;"
-        "if(c && c.clients){Object.keys(c.clients).forEach(function(k){"
-        "  try{c.clients[k].callback && c.clients[k].callback(arguments[0]);}catch(e){}"
-        "});}",
-        token,
-    )
-
-
 def _create_account(sb, code: str, username: str, password: str) -> str:
     create_url = CREATE_URL_TEMPLATE.format(code=code)
-    try:
-        sb.open(create_url)
-    except Exception as exc:
-        return f"FAIL:open_error:{str(exc)[:80]}"
-    time.sleep(1.0)
-
-    # daily-limit / maintenance detection
-    try:
-        page_text = (sb.get_page_source() or "").lower()
-    except Exception:
-        page_text = ""
-    if any(tok in page_text for tok in ("limit reached", "maximum", "3 accounts", "too many")):
-        return "FAIL:ip_daily_limit"
-    if any(tok in page_text for tok in ("maintenance", "temporarily unavailable")):
-        return "FAIL:maintenance"
-
-    # solve reCAPTCHA v2
     token = ""
-    if CAPTCHA_SOLVER_URL:
+    attempts = []
+    for _ in range(MAX_ATTEMPTS):
         try:
-            token = _solve_local_solver(create_url, SITE_KEY)
+            sb.open(create_url)
         except Exception as exc:
-            return f"FAIL:solver_error:{str(exc)[:120]}"
-    elif TWO_CAPTCHA_KEY:
-        try:
-            token = _solve_2captcha(SITE_KEY, create_url, TWO_CAPTCHA_KEY)
-        except Exception as exc:
-            return f"FAIL:2captcha_error:{str(exc)[:120]}"
-    else:
-        # manual: wait for token to appear (user solves in browser)
-        deadline = time.time() + MANUAL_TIMEOUT
-        while time.time() < deadline:
-            try:
-                token = sb.execute_script(
-                    "var e=document.querySelector('[name=\"g-recaptcha-response\"]');"
-                    "return e ? e.value : '';"
-                ) or ""
-            except Exception:
-                token = ""
-            if token:
-                break
-            time.sleep(1.0)
-        if not token:
-            return "FAIL:manual_captcha_timeout"
+            attempts.append(f"open_error:{str(exc)[:60]}")
+            continue
+        time.sleep(1.0)
 
+        try:
+            page_text = (sb.get_page_source() or "").lower()
+        except Exception:
+            page_text = ""
+        if any(tok in page_text for tok in ("limit reached", "maximum", "3 accounts", "too many")):
+            return "FAIL:ip_daily_limit"
+        if any(tok in page_text for tok in ("maintenance", "temporarily unavailable")):
+            return "FAIL:maintenance"
+
+        try:
+            has_widget = bool(sb.execute_script(_RECAPTCHA_WIDGET_JS))
+        except Exception:
+            has_widget = False
+        token = _wait_for_recaptcha(sb)
+        attempts.append(f"recaptcha={'yes' if has_widget else 'no'},token={'yes' if token else 'no'}")
+        if token:
+            break
     if not token:
-        return "FAIL:no_captcha_token"
+        return "FAIL:no_recaptcha_token[" + ";".join(attempts) + "]"
 
-    # fill form
+    # fill form (the browser already placed the solved token in g-recaptcha-response)
     try:
         sb.type('input[name="username"], input[name="user"], #username', username)
     except Exception:
@@ -235,7 +229,6 @@ def _create_account(sb, code: str, username: str, password: str) -> str:
         sb.type('input[name="password"], input[name="pass"], #password', password)
     except Exception:
         pass
-    _inject_recaptcha_token(sb, token)
     time.sleep(0.5)
 
     # submit
@@ -259,14 +252,17 @@ def _create_account(sb, code: str, username: str, password: str) -> str:
         result_text = sb.get_page_source() or ""
     except Exception as exc:
         return f"FAIL:read_error:{str(exc)[:80]}"
-    lower = result_text.lower()
+    text = _visible_text(result_text)
+    lower = text.lower()
+    if "captcha" in lower and ("error" in lower or "invalid" in lower or "rejected" in lower):
+        return "FAIL:captcha_rejected"
     if "success" in lower or username.lower() in lower:
         return "OK"
     if "already" in lower:
-        return "EXISTS:" + result_text[:120].replace("\n", " ")
+        return "EXISTS:" + text[:160]
     if "invalid" in lower or "error" in lower:
-        return "FAIL:server_error:" + result_text[:160].replace("\n", " ")
-    return "UNKNOWN:" + result_text[:200].replace("\n", " ")
+        return "FAIL:server_error:" + text[:160]
+    return "UNKNOWN:" + text[:200]
 
 
 def main() -> int:
@@ -300,8 +296,7 @@ def main() -> int:
         print("TCPVPN provision: nothing to do.")
         return 0
 
-    mode = "local-solver" if CAPTCHA_SOLVER_URL else ("2captcha" if TWO_CAPTCHA_KEY else "manual")
-    print(f"TCPVPN provision: target {len(targets)} server(s), username={vpn_user}, mode={mode}")
+    print(f"TCPVPN provision: target {len(targets)} server(s), username={vpn_user}, mode=browser-click")
     if DRY_RUN:
         for c in targets:
             print("DRY-RUN server:", c)
@@ -312,9 +307,7 @@ def main() -> int:
     ok = 0
     failed = 0
     hit_limit = False
-    # headed browser only when manual; automated modes use xvfb
-    use_xvfb = bool(TWO_CAPTCHA_KEY or CAPTCHA_SOLVER_URL)
-    with SB(uc=True, xvfb=use_xvfb, locale="en") as sb:
+    with SB(uc=True, xvfb=True, locale="en") as sb:
         sb.open(BASE_URL + "/")
         time.sleep(1.0)
         for index, code in enumerate(targets, 1):
