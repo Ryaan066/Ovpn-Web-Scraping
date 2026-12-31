@@ -1,8 +1,9 @@
 """TCPVPN free OpenVPN profile collector (tcpvpn.com).
 
 Server list comes from the public tcpvpn.com country pages. Config files come
-from local .ovpn files in ``tcpvpn_configs/`` (downloaded by hand from the site)
-or, as a fallback, from the site's config generator endpoint.
+from local .ovpn files in ``tcpvpn_configs/``, then from a built-in list of
+public tcpvpn.com config templates (no manual work), then from the site's
+config generator endpoint.
 
 Per-server accounts are read from, in order:
   1. env ``TCPVPN_ACCOUNTS_JSON`` (JSON object or list),
@@ -30,6 +31,25 @@ MAX_SERVERS = int(os.environ.get("TCPVPN_MAX_SERVERS", "500"))
 CONFIG_DIR = os.environ.get("TCPVPN_CONFIG_DIR", "tcpvpn_configs")
 ACCOUNTS_FILE = os.environ.get("TCPVPN_ACCOUNTS_FILE", "tcpvpn_accounts.json")
 DOWNLOAD_PORTS = [443, 1194, 143]
+
+# Public config templates (same tcpvpn.com servers) used when no local config file exists
+# and the site config generator is unavailable. Pinned to commits for stability.
+_INSTA = "https://raw.githubusercontent.com/altafshkh/InstaVPN/08a8eb092b74234f67c89cef4cab920851d36e02/"
+_EURO = "https://raw.githubusercontent.com/hossain-leads/eurovpn/448eea1e21de0bf0da6e588a4b9412c21cf0a5dd/"
+TEMPLATE_URLS = [
+    _INSTA + "HK-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "NL5-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "SG-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "SG2-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "SG3-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "SG6-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "UK3-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "USA2.Miami-SVPN.tcpvpn.com-1194.ovpn",
+    _INSTA + "USA2.NY-SVPN.tcpvpn.com-1194.ovpn",
+    _EURO + "Bangladesh-SVPN.tcpvpn.com-443.ovpn",
+    _EURO + "SG-SVPN.tcpvpn.com-443-TLS.ovpn",
+    _EURO + "UAE-SVPN.tcpvpn.com-443.ovpn",
+]
 
 COUNTRY_HUBS = [
     BASE_URL + "/vpn-server-continent-asia",
@@ -208,6 +228,24 @@ def _load_local_profiles() -> list[tuple[str, str]]:
     return profiles
 
 
+def _load_template_profiles() -> list[tuple[str, str]]:
+    profiles = []
+    for url in TEMPLATE_URLS:
+        try:
+            resp = requests.get(url, headers=HEADERS, timeout=(8, 25), verify=True)
+            if resp.status_code != 200 or len(resp.content) > MAX_OVPN_BYTES:
+                continue
+            text = resp.content.decode("utf-8", errors="ignore")
+        except Exception as exc:
+            print(f"TCPVPN template error ({url.rsplit('/', 1)[-1]}): {exc}")
+            continue
+        text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "").strip() + "\n"
+        if not _looks_like_ovpn_config(text):
+            continue
+        profiles.append((url.rsplit("/", 1)[-1], text))
+    return profiles
+
+
 def _download_generated_config(server: dict) -> tuple[str, str]:
     """POST the site config generator. Returns (ovpn_text, error)."""
     last_error = ""
@@ -256,7 +294,7 @@ def _endpoint_from_text(text: str):
 
 
 def fetch_tcpvpn() -> list[dict]:
-    """Collect TCPVPN OpenVPN profiles using local configs or the site generator."""
+    """Collect TCPVPN OpenVPN profiles using local configs, templates or the site generator."""
     candidates = []
     seen_endpoints = set()
     try:
@@ -266,10 +304,14 @@ def fetch_tcpvpn() -> list[dict]:
         print(f"TCPVPN: discovered {len(servers)} server(s), {len(accounts)} account key(s).")
 
         profile_list = []  # (name, text, server_or_none)
-        local_profiles = _load_local_profiles()
-        if local_profiles:
-            print(f"TCPVPN: using {len(local_profiles)} local config file(s) from {CONFIG_DIR}/")
-            for name, text in local_profiles:
+        source_profiles = _load_local_profiles()
+        source_label = f"local config file(s) from {CONFIG_DIR}/"
+        if not source_profiles:
+            source_profiles = _load_template_profiles()
+            source_label = "public tcpvpn config templates"
+        if source_profiles:
+            print(f"TCPVPN: using {len(source_profiles)} {source_label}")
+            for name, text in source_profiles:
                 endpoint = _endpoint_from_text(text)
                 server = by_host.get(endpoint[0]) if endpoint else None
                 profile_list.append((name, text, server))
