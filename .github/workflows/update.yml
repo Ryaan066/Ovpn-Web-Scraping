@@ -101,6 +101,9 @@ jobs:
           PREV_META_PATH: prev_meta.json
           VPNJANTIT_USERNAME: ${{ secrets.VPNJANTIT_VPN_USER }}
           VPNJANTIT_PASSWORD: ${{ secrets.VPNJANTIT_VPN_PASS }}
+          TCPVPN_ACCOUNTS_JSON: ${{ secrets.TCPVPN_ACCOUNTS_JSON }}
+          TCPVPN_VPN_USER: ${{ secrets.TCPVPN_VPN_USER }}
+          TCPVPN_VPN_PASS: ${{ secrets.TCPVPN_VPN_PASS }}
         run: python fetch_servers.py
 
       - name: Check generated bundle
