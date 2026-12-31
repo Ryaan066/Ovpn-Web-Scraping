@@ -82,6 +82,8 @@ def _infer_source_from_id(server_id: str) -> str:
         return "vpnbook"
     if sid.startswith("vpnjantit_"):
         return "vpnjantit"
+    if sid.startswith("tcpvpn_"):
+        return "tcpvpn"
     return "vpngate"
 
 
@@ -176,6 +178,7 @@ def compute_server_score(server: dict) -> int:
     jitter_penalty = min(6.0, max(0.0, jitter_ms - 10.0) * 0.1)
     stability_pts = max(0.0, 15.0 - loss_penalty - jitter_penalty)
 
+    uptime_pts = 0.0
     uptime_pct = float(server.get("uptime_percent", 0.0) or 0.0)
     uptime_checks = int(server.get("uptime_checks", 0) or 0)
     if uptime_checks <= 0:
