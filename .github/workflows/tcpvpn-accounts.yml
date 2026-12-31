@@ -1,0 +1,68 @@
+name: Provision TCPVPN Accounts
+
+on:
+  workflow_dispatch:
+    inputs:
+      servers:
+        description: 'Comma-separated server ids (empty = discover)'
+        required: false
+        default: ''
+      limit:
+        description: 'Max servers to provision (0 = all)'
+        required: false
+        default: '0'
+      dry_run:
+        description: 'Discover/list only, do not create'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provision-tcpvpn-accounts
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies and UC browser
+        run: |
+          pip install -r requirements.txt "seleniumbase>=4.28.5,<5.0.0"
+          python -m seleniumbase install chrome
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+
+      - name: Provision TCPVPN free OpenVPN accounts
+        env:
+          PYTHONUNBUFFERED: "1"
+          TCPVPN_VPN_USER: ${{ secrets.TCPVPN_VPN_USER }}
+          TCPVPN_VPN_PASS: ${{ secrets.TCPVPN_VPN_PASS }}
+          TCPVPN_PROVISION_SERVERS: ${{ inputs.servers }}
+          TCPVPN_PROVISION_LIMIT: ${{ inputs.limit || '0' }}
+          TCPVPN_DRY_RUN: ${{ inputs.dry_run }}
+          TWOCAPTCHA_API_KEY: ${{ secrets.TWOCAPTCHA_API_KEY }}
+          CAPTCHA_SOLVER_URL: ${{ vars.CAPTCHA_SOLVER_URL || secrets.CAPTCHA_SOLVER_URL }}
+          CAPTCHA_API_KEY: ${{ secrets.CAPTCHA_API_KEY || vars.CAPTCHA_API_KEY }}
+        run: python tcpvpn_provision.py 2>&1 | tee tcpvpn-provision.log; exit ${PIPESTATUS[0]}
+
+      - name: Upload provisioning log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tcpvpn-provision-log
+          path: tcpvpn-provision.log
+          retention-days: 7
