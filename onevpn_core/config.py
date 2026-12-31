@@ -110,7 +110,7 @@ GEO_MAX_RETRIES = int(os.environ.get("GEO_MAX_RETRIES", "4"))
 GEO_MIN_INTERVAL = float(os.environ.get("GEO_MIN_INTERVAL", "4.2"))
 
 MAX_OVPN_BYTES = 256 * 1024
-APPROVED_SOURCES = frozenset({"vpngate", "riseup", "coopvpn", "autoovpn", "computerandmobile", "vpnbook", "vpnjantit"})
+APPROVED_SOURCES = frozenset({"vpngate", "riseup", "coopvpn", "autoovpn", "computerandmobile", "vpnbook", "vpnjantit", "tcpvpn"})
 SHARED_INFRA_SOURCES = frozenset({"riseup", "coopvpn"})
 CONFIG_PATH_RE = re.compile(r"^configs/[A-Za-z0-9._-]+\.ovpn$")
 
@@ -118,3 +118,6 @@ AUTOOVPN_REPO = os.environ.get("AUTOOVPN_REPO", "9xN/auto-ovpn").strip()
 AUTOOVPN_MAX_SERVERS = int(os.environ.get("AUTOOVPN_MAX_SERVERS", "120"))
 AUTOOVPN_MAX_ARCHIVE_BYTES = int(os.environ.get("AUTOOVPN_MAX_ARCHIVE_BYTES", str(25 * 1024 * 1024)))
 AUTOOVPN_TIMEOUT_SECONDS = float(os.environ.get("AUTOOVPN_TIMEOUT_SECONDS", "30"))
+
+
+
