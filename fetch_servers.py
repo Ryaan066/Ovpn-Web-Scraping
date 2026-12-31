@@ -43,6 +43,7 @@ from onevpn_core import (
     pipeline as _pipeline,
     probing as _probing,
     providers as _providers,
+    tcpvpn as _tcpvpn,
     vpnbook as _vpnbook,
     vpnjantit as _vpnjantit,
 )
@@ -55,6 +56,7 @@ _SUBMODULES = (
     _providers,
     _vpnbook,
     _vpnjantit,
+    _tcpvpn,
     _probing,
     _geoip,
     _e2e,
