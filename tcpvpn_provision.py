@@ -152,7 +152,7 @@ def login_site(sb, site_user: str, site_pass: str) -> bool:
     if not site_user or not site_pass:
         return False
     try:
-        sb.open(LOGIN_URL)
+        sb.driver.get(LOGIN_URL)
         time.sleep(1.0)
         sb.type("input[name='username']", site_user)
         sb.type("input[name='password']", site_pass)
@@ -171,7 +171,7 @@ def login_site(sb, site_user: str, site_pass: str) -> bool:
 def create_account(sb, server: dict, username: str, password: str) -> str:
     server_id = server["id"]
     try:
-        sb.open(server["page"])
+        sb.driver.get(server["page"])
     except Exception as exc:
         return f"FAIL:open_error:{str(exc)[:80]}"
     time.sleep(1.0)
@@ -335,16 +335,19 @@ def main() -> int:
     failed = 0
     hit_limit = False
     with SB(uc=True, xvfb=True, locale="en") as sb:
-        sb.open(BASE_URL + "/")
+        sb.driver.get(BASE_URL + "/")
         time.sleep(1.0)
         login_site(sb, site_user, site_pass)
         session = requests.Session()
         session.headers.update({"User-Agent": "Mozilla/5.0"})
-        for cookie in (sb.driver.get_cookies() or []):
-            try:
-                session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"))
-            except Exception:
-                pass
+        try:
+            for cookie in (sb.driver.get_cookies() or []):
+                try:
+                    session.cookies.set(cookie["name"], cookie["value"], domain=cookie.get("domain"))
+                except Exception:
+                    pass
+        except Exception as exc:
+            print(f"TCPVPN provision: cookie copy warning: {exc}")
         for index, server in enumerate(servers, 1):
             if hit_limit:
                 break
