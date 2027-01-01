@@ -18,10 +18,10 @@ CATALOG_PATHS = (
     "free-openvpn-port-53",
 )
 ZIP_URL_TEMPLATE = BASE_URL + "/download-openvpn.php?server={code}"
-MAX_PAGE_BYTES = 4 * 1024 * 1024
+VPNJANTIT_MAX_PAGE_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024
 MAX_ARCHIVE_UNCOMPRESSED_BYTES = 2 * 1024 * 1024
-MAX_SERVERS = int(os.environ.get("VPNJANTIT_MAX_SERVERS", "200"))
+VPNJANTIT_MAX_SERVERS_LIMIT = int(os.environ.get("VPNJANTIT_MAX_SERVERS", "200"))
 
 _CARD_SPLIT_RE = re.compile(r'<div\s+class="col-lg-3\s+col-md-6">', re.IGNORECASE)
 _CODE_RE = re.compile(r"download-openvpn\.php\?server=([A-Za-z0-9]+)")
@@ -29,14 +29,14 @@ _COUNTRY_ALT_RE = re.compile(r"""<img[^>]*src=['"]/assets/bendera/[^'"]+['"][^>]
 _ACTIVE_DAYS_RE = re.compile(r"Active\s*(?:Period:\s*)?(\d+)\s*Days", re.IGNORECASE)
 
 
-def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
+def _vpnjantit_fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
     _validate_leap_https_url(url, label)
     resp = requests.get(url, headers=HEADERS, timeout=(8, timeout_sec), verify=True)
     resp.raise_for_status()
     _assert_safe_leap_response(resp, label)
     content = resp.content
-    if len(content) > MAX_PAGE_BYTES:
-        raise ValueError(f"{label} exceeded max size ({MAX_PAGE_BYTES} bytes)")
+    if len(content) > VPNJANTIT_MAX_PAGE_BYTES:
+        raise ValueError(f"{label} exceeded max size ({VPNJANTIT_MAX_PAGE_BYTES} bytes)")
     return content.decode("utf-8", errors="ignore")
 
 
@@ -74,7 +74,7 @@ def list_vpnjantit_servers() -> list[dict]:
     seen = set()
     for path in CATALOG_PATHS:
         try:
-            page_html = _fetch_text(f"{BASE_URL}/{path}", f"VPNJantit {path} listing")
+            page_html = _vpnjantit_fetch_text(f"{BASE_URL}/{path}", f"VPNJantit {path} listing")
         except Exception as exc:
             print(f"VPNJantit listing error ({path}): {exc}")
             continue
@@ -83,7 +83,7 @@ def list_vpnjantit_servers() -> list[dict]:
                 continue
             seen.add(server["code"])
             servers.append(server)
-            if len(servers) >= MAX_SERVERS:
+            if len(servers) >= VPNJANTIT_MAX_SERVERS_LIMIT:
                 return servers
     return servers
 
@@ -144,7 +144,7 @@ def fetch_vpnjantit() -> list[dict]:
             print("VPNJantit: no servers found in catalog pages; skipping.")
             return candidates
         for server in servers:
-            if len(candidates) >= MAX_SERVERS:
+            if len(candidates) >= VPNJANTIT_MAX_SERVERS_LIMIT:
                 break
             try:
                 profiles = _fetch_profiles(server["code"])
