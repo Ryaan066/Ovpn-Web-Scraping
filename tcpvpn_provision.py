@@ -37,11 +37,11 @@ import time
 
 import requests
 
-from onevpn_core.tcpvpn import BASE_URL, discover_servers
+from onevpn_core.tcpvpn import TCPVPN_BASE_URL, discover_servers
 
-CREATE_POST_URL = BASE_URL + "/create-secure-vpn-account"
-DOWNLOAD_POST_URL = BASE_URL + "/download-config/generate-config.php"
-LOGIN_URL = BASE_URL + "/login-point"
+CREATE_POST_URL = TCPVPN_BASE_URL + "/create-secure-vpn-account"
+DOWNLOAD_POST_URL = TCPVPN_BASE_URL + "/download-config/generate-config.php"
+LOGIN_URL = TCPVPN_BASE_URL + "/login-point"
 CONFIG_DIR = os.environ.get("TCPVPN_CONFIG_DIR", "tcpvpn_configs")
 ACCOUNTS_FILE = os.environ.get("TCPVPN_ACCOUNTS_FILE", "tcpvpn_accounts.json")
 DRY_RUN = os.environ.get("TCPVPN_DRY_RUN", "").strip().lower() in {"1", "true", "yes"}
@@ -54,6 +54,9 @@ _TOKEN_JS = (
     "var e = document.querySelector('[name=\"g-recaptcha-response\"]');"
     "return e ? e.value : '';"
 )
+
+GUI_CLICK_DELAY_SEC = 4.0
+WAIT_PER_ATTEMPT_SEC = 16.0
 
 
 def _visible_text(raw_html: str) -> str:
@@ -298,7 +301,7 @@ def download_config(session: requests.Session, server: dict) -> tuple[str, str]:
                 },
                 headers={
                     "User-Agent": "Mozilla/5.0",
-                    "Referer": BASE_URL + "/create-secure-vpn-account",
+                    "Referer": TCPVPN_BASE_URL + "/create-secure-vpn-account",
                 },
                 timeout=25,
                 verify=True,
@@ -391,7 +394,7 @@ def main() -> int:
     failed = 0
     hit_limit = False
     with SB(uc=True, xvfb=True, locale="en", ad_block=True, page_load_strategy="eager", maximize=True) as sb:
-        sb.driver.get(BASE_URL + "/")
+        sb.driver.get(TCPVPN_BASE_URL + "/")
         time.sleep(1.0)
         login_site(sb, site_user, site_pass)
         session = requests.Session()
