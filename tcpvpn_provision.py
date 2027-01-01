@@ -124,13 +124,28 @@ def _click_recaptcha_widget(sb) -> bool:
     return True
 
 
+def _gui_click_captcha(sb) -> bool:
+    for method_name in ("uc_gui_click_captcha", "uc_gui_click_cf"):
+        method = getattr(sb, method_name, None)
+        if method is None:
+            method = getattr(sb.driver, method_name, None)
+        if method is None:
+            continue
+        try:
+            method()
+            return True
+        except Exception:
+            continue
+    return False
+
+
 def _recaptcha_state(sb) -> str:
     try:
         return sb.execute_script(
             "var t=document.querySelector('[name=\"g-recaptcha-response\"]');"
-            "var n=document.querySelectorAll('iframe').length;"
             "var w=document.querySelector('.g-recaptcha');"
-            "return 'token='+(t?t.value.length:0)+' iframes='+n+' widget='+(w?1:0);"
+            "var ts=[].slice.call(document.querySelectorAll('iframe')).map(function(f){return (f.title||f.src||'?').slice(0,25);}).filter(function(x){return x.indexOf('recaptcha')>-1||x.indexOf('captcha')>-1;});"
+            "return 'token='+(t?t.value.length:0)+' widget='+(w?1:0)+' rc_iframes='+ts.join('|');"
         ) or ""
     except Exception as exc:
         return f"state_error:{str(exc)[:60]}"
@@ -149,7 +164,11 @@ def _wait_for_recaptcha(sb, timeout_sec: float = 30.0) -> str:
             return token
         elapsed = time.monotonic() - started
         if clicks < 3 and (elapsed >= 2.5 if clicks == 0 else int(elapsed) % 7 == 0):
-            _click_recaptcha_widget(sb)
+            if clicks == 0:
+                if not _gui_click_captcha(sb):
+                    _click_recaptcha_widget(sb)
+            else:
+                _click_recaptcha_widget(sb)
             clicks += 1
             print(f"TCPVPN provision: recaptcha click #{clicks} ({_recaptcha_state(sb)})", flush=True)
         time.sleep(0.5)
