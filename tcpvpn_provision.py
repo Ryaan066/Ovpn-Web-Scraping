@@ -55,9 +55,6 @@ _TOKEN_JS = (
     "return e ? e.value : '';"
 )
 
-GUI_CLICK_DELAY_SEC = 4.0
-WAIT_PER_ATTEMPT_SEC = 16.0
-
 
 def _visible_text(raw_html: str) -> str:
     text = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html or "", flags=re.S | re.I)
@@ -85,10 +82,10 @@ def _click_recaptcha_widget(sb) -> bool:
         return False
     try:
         rect = iframe.rect
-        click_x = int(rect["x"] + rect["width"] / 2)
-        click_y = int(rect["y"] + rect["height"] / 2)
+        box_x = int(rect["x"] + 28)
+        box_y = int(rect["y"] + 30)
     except Exception:
-        click_x = click_y = 0
+        box_x = box_y = 0
     try:
         sb.driver.switch_to.frame(iframe)
         sb.driver.execute_script(
@@ -101,12 +98,12 @@ def _click_recaptcha_widget(sb) -> bool:
             sb.driver.switch_to.parent_frame()
         except Exception:
             pass
-    if click_x and click_y:
+    if box_x and box_y:
         for event_type in ("mouseMoved", "mousePressed", "mouseReleased"):
             try:
                 sb.driver.execute_cdp_cmd(
                     "Input.dispatchMouseEvent",
-                    {"type": event_type, "x": click_x, "y": click_y, "button": "left", "clickCount": 1},
+                    {"type": event_type, "x": box_x, "y": box_y, "button": "left", "clickCount": 1},
                 )
             except Exception:
                 break
@@ -115,9 +112,9 @@ def _click_recaptcha_widget(sb) -> bool:
 
 def _gui_click_captcha(sb) -> bool:
     for method_name in ("uc_gui_click_captcha", "uc_gui_click_cf"):
-        method = getattr(sb.driver, method_name, None)
+        method = getattr(sb, method_name, None)
         if method is None:
-            method = getattr(sb, method_name, None)
+            method = getattr(sb.driver, method_name, None)
         if method is None:
             continue
         try:
@@ -128,10 +125,22 @@ def _gui_click_captcha(sb) -> bool:
     return False
 
 
-def _wait_for_recaptcha(sb, timeout_sec: float = WAIT_PER_ATTEMPT_SEC) -> str:
+def _recaptcha_state(sb) -> str:
+    try:
+        return sb.execute_script(
+            "var t=document.querySelector('[name=\"g-recaptcha-response\"]');"
+            "var n=document.querySelectorAll('iframe').length;"
+            "var w=document.querySelector('.g-recaptcha');"
+            "return 'token='+(t?t.value.length:0)+' iframes='+n+' widget='+(w?1:0);"
+        ) or ""
+    except Exception as exc:
+        return f"state_error:{str(exc)[:60]}"
+
+
+def _wait_for_recaptcha(sb, timeout_sec: float = 30.0) -> str:
     deadline = time.monotonic() + timeout_sec
     started = time.monotonic()
-    gui_clicked = False
+    clicks = 0
     while time.monotonic() < deadline:
         try:
             token = sb.execute_script(_TOKEN_JS) or ""
@@ -140,11 +149,12 @@ def _wait_for_recaptcha(sb, timeout_sec: float = WAIT_PER_ATTEMPT_SEC) -> str:
         if token:
             return token
         elapsed = time.monotonic() - started
-        if (not gui_clicked) and elapsed >= GUI_CLICK_DELAY_SEC:
-            if not _gui_click_captcha(sb):
+        if elapsed >= 3.0 and clicks < 3 and (int(elapsed) % 6 == 3 or clicks == 0):
+            if clicks == 0 or not _gui_click_captcha(sb):
                 _click_recaptcha_widget(sb)
-            gui_clicked = True
+            clicks += 1
         time.sleep(0.5)
+    print("TCPVPN provision: recaptcha state: " + _recaptcha_state(sb))
     return ""
 
 
