@@ -30,23 +30,23 @@ A simple, community-driven collection of OpenVPN server configurations from mult
   <tr>
     <td align="center" width="25%">
       <sub><b>TOTAL SERVERS</b></sub><br/>
-      <h1>201</h1>
+      <h1>186</h1>
       <sub>Available configurations</sub>
     </td>
     <td align="center" width="25%">
       <sub><b>TOTAL COUNTRIES</b></sub><br/>
-      <h1>20</h1>
+      <h1>19</h1>
       <sub>Server locations</sub>
     </td>
     <td align="center" width="25%">
       <sub><b>UDP SERVERS</b></sub><br/>
       <h1>61</h1>
-      <sub>30.3% of total</sub>
+      <sub>32.8% of total</sub>
     </td>
     <td align="center" width="25%">
       <sub><b>TCP SERVERS</b></sub><br/>
-      <h1>140</h1>
-      <sub>69.7% of total</sub>
+      <h1>125</h1>
+      <sub>67.2% of total</sub>
     </td>
   </tr>
 </table>
@@ -59,34 +59,33 @@ The table below shows how the current server collection is distributed across co
 
 | # | Country | Servers | Distribution |
 |:--:|:--|--:|:--|
-| 1 | 🇯🇵 Japan | **59** | `▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰` |
-| 2 | 🇰🇷 South Korea | **48** | `▰▰▰▰▰▰▰▰▰▰▰▰▰▱▱▱` |
-| 3 | 🇫🇷 France | **28** | `▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱` |
-| 4 | 🇺🇸 United States | **15** | `▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 5 | 🇨🇦 Canada | **12** | `▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 6 | 🇩🇪 Germany | **11** | `▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 1 | 🇯🇵 Japan | **53** | `▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰▰` |
+| 2 | 🇰🇷 South Korea | **37** | `▰▰▰▰▰▰▰▰▰▰▰▱▱▱▱▱` |
+| 3 | 🇫🇷 France | **27** | `▰▰▰▰▰▰▰▰▱▱▱▱▱▱▱▱` |
+| 4 | 🇨🇦 Canada | **12** | `▰▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 5 | 🇺🇸 United States | **11** | `▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 6 | 🇩🇪 Germany | **10** | `▰▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱` |
 | 7 | 🇬🇧 United Kingdom | **8** | `▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 8 | 🇳🇱 The Netherlands | **5** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 9 | 🇧🇬 Bulgaria | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 10 | 🇨🇿 Czechia | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 11 | 🇳🇱 Netherlands | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 12 | 🇦🇿 Azerbaijan | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 13 | 🇨🇱 Chile | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 14 | 🇫🇮 Finland | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 15 | 🇮🇩 Indonesia | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 16 | 🇮🇹 Italy | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 17 | 🇲🇲 Myanmar | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 18 | 🇹🇭 Thailand | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 8 | 🇻🇳 Vietnam | **6** | `▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 9 | 🇳🇱 The Netherlands | **5** | `▰▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 10 | 🇹🇭 Thailand | **4** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 11 | 🇧🇬 Bulgaria | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 12 | 🇨🇿 Czechia | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 13 | 🇮🇹 Italy | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 14 | 🇳🇱 Netherlands | **2** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 15 | 🇦🇿 Azerbaijan | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 16 | 🇨🇱 Chile | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 17 | 🇫🇮 Finland | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
+| 18 | 🇲🇲 Myanmar | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
 | 19 | 🇹🇷 Türkiye | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
-| 20 | 🇻🇳 Vietnam | **1** | `▰▱▱▱▱▱▱▱▱▱▱▱▱▱▱▱` |
 
 ## 🔀 Protocol Overview
 
 | Protocol | Servers | Share |
 |:--|--:|--:|
-| 🟣 **TCP** | 140 | 69.7% |
-| 🔵 **UDP** | 61 | 30.3% |
-| **Total** | **201** | **100%** |
+| 🟣 **TCP** | 125 | 67.2% |
+| 🔵 **UDP** | 61 | 32.8% |
+| **Total** | **186** | **100%** |
 
 <sub>Protocol percentages are calculated from the server records in the latest published metadata.</sub>
 
