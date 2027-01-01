@@ -1,9 +1,8 @@
 """TCPVPN free OpenVPN profile collector (tcpvpn.com).
 
 Server list comes from the public tcpvpn.com country pages. Config files come
-from local .ovpn files in ``tcpvpn_configs/``, then from a built-in list of
-public tcpvpn.com config templates (no manual work), then from the site's
-config generator endpoint.
+from local .ovpn files in ``tcpvpn_configs/`` (downloaded by hand from the site)
+or, as a fallback, from the site's config generator endpoint.
 
 Per-server accounts are read from, in order:
   1. env ``TCPVPN_ACCOUNTS_JSON`` (JSON object or list),
@@ -25,9 +24,9 @@ import requests
 from .config import HEADERS, MAX_OVPN_BYTES, REMOTE_RE
 from .providers import _assert_safe_leap_response, _looks_like_ovpn_config, _validate_leap_https_url
 
-BASE_URL = "https://tcpvpn.com"
-MAX_PAGE_BYTES = 4 * 1024 * 1024
-MAX_SERVERS = int(os.environ.get("TCPVPN_MAX_SERVERS", "500"))
+TCPVPN_BASE_URL = "https://tcpvpn.com"
+TCPVPN_MAX_PAGE_BYTES = 4 * 1024 * 1024
+TCPVPN_MAX_SERVERS_LIMIT = int(os.environ.get("TCPVPN_MAX_SERVERS", "500"))
 CONFIG_DIR = os.environ.get("TCPVPN_CONFIG_DIR", "tcpvpn_configs")
 ACCOUNTS_FILE = os.environ.get("TCPVPN_ACCOUNTS_FILE", "tcpvpn_accounts.json")
 DOWNLOAD_PORTS = [443, 1194, 143]
@@ -52,30 +51,30 @@ TEMPLATE_URLS = [
 ]
 
 COUNTRY_HUBS = [
-    BASE_URL + "/vpn-server-continent-asia",
-    BASE_URL + "/free-vpn-server-continent-europe",
-    BASE_URL + "/free-vpn-server-continent-america",
-    BASE_URL + "/free-vpn-server-continent-australia",
-    BASE_URL + "/free-vpn-africa-server",
+    TCPVPN_BASE_URL + "/vpn-server-continent-asia",
+    TCPVPN_BASE_URL + "/free-vpn-server-continent-europe",
+    TCPVPN_BASE_URL + "/free-vpn-server-continent-america",
+    TCPVPN_BASE_URL + "/free-vpn-server-continent-australia",
+    TCPVPN_BASE_URL + "/free-vpn-africa-server",
 ]
-CREATE_POST_URL = BASE_URL + "/create-secure-vpn-account"
-DOWNLOAD_POST_URL = BASE_URL + "/download-config/generate-config.php"
-LOGIN_URL = BASE_URL + "/login-point"
-CREATE_URL_TEMPLATE = BASE_URL + "/create-secure-vpn-account?server={code}"
+CREATE_POST_URL = TCPVPN_BASE_URL + "/create-secure-vpn-account"
+DOWNLOAD_POST_URL = TCPVPN_BASE_URL + "/download-config/generate-config.php"
+LOGIN_URL = TCPVPN_BASE_URL + "/login-point"
+CREATE_URL_TEMPLATE = TCPVPN_BASE_URL + "/create-secure-vpn-account?server={code}"
 
 _COUNTRY_LINK_RE = re.compile(r'href=["\']https://tcpvpn\.com/(vpn-server-[A-Za-z0-9_-]+)["\']', re.I)
 _CREATE_LINK_RE = re.compile(r'href=["\']([^"\']*create[^"\']*account[^"\']*)["\']', re.I)
 _DOWNLOAD_RE = re.compile(r"https?://tcpvpn\.com/download-config/[^\s\"'<>]+", re.IGNORECASE)
 
 
-def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
+def _tcpvpn_fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
     _validate_leap_https_url(url, label)
     resp = requests.get(url, headers=HEADERS, timeout=(8, timeout_sec), verify=True)
     resp.raise_for_status()
     _assert_safe_leap_response(resp, label)
     content = resp.content
-    if len(content) > MAX_PAGE_BYTES:
-        raise ValueError(f"{label} exceeded max size ({MAX_PAGE_BYTES} bytes)")
+    if len(content) > TCPVPN_MAX_PAGE_BYTES:
+        raise ValueError(f"{label} exceeded max size ({TCPVPN_MAX_PAGE_BYTES} bytes)")
     return content.decode("utf-8", errors="ignore")
 
 
@@ -85,12 +84,12 @@ def list_tcpvpn_pages() -> list[str]:
     seen = set()
     for hub in COUNTRY_HUBS:
         try:
-            hub_html = _fetch_text(hub, f"TCPVPN {hub}")
+            hub_html = _tcpvpn_fetch_text(hub, f"TCPVPN {hub}")
         except Exception as exc:
             print(f"TCPVPN listing error ({hub}): {exc}")
             continue
         for match in _COUNTRY_LINK_RE.finditer(hub_html or ""):
-            url = BASE_URL + "/" + match.group(1)
+            url = TCPVPN_BASE_URL + "/" + match.group(1)
             if url not in seen:
                 seen.add(url)
                 pages.append(url)
@@ -109,7 +108,7 @@ def discover_servers() -> list[dict]:
     seen_ids = set()
     for page in list_tcpvpn_pages():
         try:
-            page_html = _fetch_text(page, f"TCPVPN {page}")
+            page_html = _tcpvpn_fetch_text(page, f"TCPVPN {page}")
         except Exception as exc:
             print(f"TCPVPN listing error ({page}): {exc}")
             continue
@@ -294,7 +293,7 @@ def _endpoint_from_text(text: str):
 
 
 def fetch_tcpvpn() -> list[dict]:
-    """Collect TCPVPN OpenVPN profiles using local configs, templates or the site generator."""
+    """Collect TCPVPN OpenVPN profiles using local configs or the site generator."""
     candidates = []
     seen_endpoints = set()
     try:
@@ -317,7 +316,7 @@ def fetch_tcpvpn() -> list[dict]:
                 profile_list.append((name, text, server))
         else:
             for server in servers:
-                if len(profile_list) >= MAX_SERVERS:
+                if len(profile_list) >= TCPVPN_MAX_SERVERS_LIMIT:
                     break
                 text, error = _download_generated_config(server)
                 if text:
@@ -326,7 +325,7 @@ def fetch_tcpvpn() -> list[dict]:
                     print(f"TCPVPN config download failed ({server['host']}): {error}")
 
         for name, ovpn_text, server in profile_list:
-            if len(candidates) >= MAX_SERVERS:
+            if len(candidates) >= TCPVPN_MAX_SERVERS_LIMIT:
                 break
             endpoint = _endpoint_from_text(ovpn_text)
             if not endpoint:
