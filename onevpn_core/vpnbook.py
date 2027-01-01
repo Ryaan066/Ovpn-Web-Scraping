@@ -11,8 +11,8 @@ from .providers import _assert_safe_leap_response, _looks_like_ovpn_config, _val
 PAGE_URL = "https://www.vpnbook.com/freevpn/openvpn"
 API_URL = "https://www.vpnbook.com/api/openvpn"
 PROTOCOLS = ("tcp443", "tcp80", "udp53", "udp25000")
-MAX_PAGE_BYTES = 2 * 1024 * 1024
-MAX_SERVERS = 100
+VPNBOOK_MAX_PAGE_BYTES = 2 * 1024 * 1024
+VPNBOOK_MAX_SERVERS_LIMIT = 100
 
 _CREDS_RE = re.compile(
     r"Username:\s*([A-Za-z0-9_.-]+)\.\s*Password:\s*([A-Za-z0-9_.-]+)\."
@@ -20,14 +20,14 @@ _CREDS_RE = re.compile(
 _SERVER_OBJECT_RE = re.compile(r'\{[^{}]*?"hostname"\s*:\s*"[^"]+"[^{}]*\}')
 
 
-def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
+def _vpnbook_fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
     _validate_leap_https_url(url, label)
     resp = requests.get(url, headers=HEADERS, timeout=(8, timeout_sec), verify=True)
     resp.raise_for_status()
     _assert_safe_leap_response(resp, label)
     content = resp.content
-    if len(content) > MAX_PAGE_BYTES:
-        raise ValueError(f"{label} exceeded max size ({MAX_PAGE_BYTES} bytes)")
+    if len(content) > VPNBOOK_MAX_PAGE_BYTES:
+        raise ValueError(f"{label} exceeded max size ({VPNBOOK_MAX_PAGE_BYTES} bytes)")
     return content.decode("utf-8", errors="ignore")
 
 
@@ -93,7 +93,7 @@ def fetch_vpnbook():
     """Collect public VPNBook OpenVPN profiles (servers x protocols) with shared free credentials."""
     candidates = []
     try:
-        page_html = _fetch_text(PAGE_URL, "VPNBook listing")
+        page_html = _vpnbook_fetch_text(PAGE_URL, "VPNBook listing")
         username, password = _parse_credentials(page_html)
         if not username or not password:
             print("VPNBook: could not find public credentials on the page; skipping.")
@@ -104,10 +104,10 @@ def fetch_vpnbook():
             return candidates
 
         for server in servers:
-            if len(candidates) >= MAX_SERVERS:
+            if len(candidates) >= VPNBOOK_MAX_SERVERS_LIMIT:
                 break
             for protocol in PROTOCOLS:
-                if len(candidates) >= MAX_SERVERS:
+                if len(candidates) >= VPNBOOK_MAX_SERVERS_LIMIT:
                     break
                 try:
                     ovpn_text = _fetch_profile(server["hostname"], protocol)

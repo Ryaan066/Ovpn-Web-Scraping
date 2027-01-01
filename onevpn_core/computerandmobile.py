@@ -9,8 +9,8 @@ from .config import HEADERS, MAX_OVPN_BYTES, REMOTE_RE
 from .providers import _assert_safe_leap_response, _validate_leap_https_url
 
 LISTING_URL = "https://vpn.computerandmobile.com/free-vpn-servers-list/"
-MAX_PAGE_BYTES = 2 * 1024 * 1024
-MAX_SERVERS = 100
+CM_MAX_PAGE_BYTES = 2 * 1024 * 1024
+CM_MAX_SERVERS_LIMIT = 100
 
 _COUNTRY_BY_NAME = {
     "singapore": ("Singapore", "SG"),
@@ -48,14 +48,14 @@ def _plain(fragment: str) -> str:
     return re.sub(r"\s+", " ", unescape(_TAG_RE.sub(" ", fragment))).strip()
 
 
-def _fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
+def _cm_fetch_text(url: str, label: str, timeout_sec: float = 25.0) -> str:
     _validate_leap_https_url(url, label)
     resp = requests.get(url, headers=HEADERS, timeout=(8, timeout_sec), verify=True)
     resp.raise_for_status()
     _assert_safe_leap_response(resp, label)
     content = resp.content
-    if len(content) > MAX_PAGE_BYTES:
-        raise ValueError(f"{label} exceeded max size ({MAX_PAGE_BYTES} bytes)")
+    if len(content) > CM_MAX_PAGE_BYTES:
+        raise ValueError(f"{label} exceeded max size ({CM_MAX_PAGE_BYTES} bytes)")
     return content.decode("utf-8", errors="ignore")
 
 
@@ -126,16 +126,16 @@ def fetch_computerandmobile():
     """Scrape the ComputerAndMobile free OpenVPN servers list pages."""
     candidates = []
     try:
-        listing_html = _fetch_text(LISTING_URL, "ComputerAndMobile listing")
+        listing_html = _cm_fetch_text(LISTING_URL, "ComputerAndMobile listing")
         post_links = _extract_post_links(listing_html, LISTING_URL)
         seen_links = set()
         ovpn_cache = {}
 
         for post_url in post_links:
-            if len(candidates) >= MAX_SERVERS:
+            if len(candidates) >= CM_MAX_SERVERS_LIMIT:
                 break
             try:
-                page_html = _fetch_text(post_url, "ComputerAndMobile post")
+                page_html = _cm_fetch_text(post_url, "ComputerAndMobile post")
             except Exception as exc:
                 print(f"ComputerAndMobile page error ({post_url}): {exc}")
                 continue
@@ -153,14 +153,14 @@ def fetch_computerandmobile():
                     break
             if pass_user_url:
                 try:
-                    pass_user_text = _fetch_text(pass_user_url, "ComputerAndMobile pass-user")
+                    pass_user_text = _cm_fetch_text(pass_user_url, "ComputerAndMobile pass-user")
                     pass_user_creds = _parse_pass_user_file(pass_user_text)
                 except Exception as exc:
                     print(f"ComputerAndMobile pass-user error: {exc}")
 
             previous_end = 0
             for match in ovpn_matches:
-                if len(candidates) >= MAX_SERVERS:
+                if len(candidates) >= CM_MAX_SERVERS_LIMIT:
                     break
                 region_html = page_html[previous_end:match.start()]
                 previous_end = match.end()
@@ -176,7 +176,7 @@ def fetch_computerandmobile():
 
                 try:
                     if download_url not in ovpn_cache:
-                        ovpn_cache[download_url] = _fetch_text(
+                        ovpn_cache[download_url] = _cm_fetch_text(
                             download_url, "ComputerAndMobile ovpn"
                         )
                     ovpn_text = ovpn_cache[download_url]
