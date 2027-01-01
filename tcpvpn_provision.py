@@ -176,7 +176,7 @@ def create_account(sb, server: dict, username: str, password: str) -> str:
         return f"FAIL:open_error:{str(exc)[:80]}"
     time.sleep(1.0)
     try:
-        sb.execute_script(
+        submitted = sb.execute_script(
             "var forms=[].slice.call(document.forms);"
             "var f=forms.find(function(x){return (x.action||'').indexOf('create-secure-vpn-account')>-1 && "
             "x.querySelector('input[name=server][value=\"%s\"]');});"
@@ -184,29 +184,57 @@ def create_account(sb, server: dict, username: str, password: str) -> str:
         )
     except Exception as exc:
         return f"FAIL:create_form_error:{str(exc)[:80]}"
-    time.sleep(2.0)
+    if not submitted:
+        return "FAIL:create_button_missing"
+    time.sleep(2.5)
     try:
         page = sb.get_page_source() or ""
     except Exception as exc:
         return f"FAIL:read_create_page:{str(exc)[:80]}"
+    try:
+        cur_url = sb.driver.current_url
+    except Exception:
+        cur_url = ""
     lower_page = page.lower()
-    if "max" in lower_page and "3 account" in lower_page:
-        return "FAIL:ip_daily_limit"
-    if "serverid" not in lower_page:
-        return "FAIL:create_form_missing:" + _visible_text(page)[:120]
+    has_form = ("name='serverid'" in lower_page) or ('name="serverid"' in lower_page)
+    if not has_form:
+        try:
+            with open(f"tcpvpn_debug_{server_id}.html", "w", encoding="utf-8") as fh:
+                fh.write(page)
+        except Exception:
+            pass
+        visible = _visible_text(page)
+        lowered = visible.lower()
+        if "daily provisioning limit" in lowered or "limit reached" in lowered or "has reached" in lowered:
+            return "FAIL:ip_daily_limit"
+        return f"FAIL:create_form_missing:{cur_url}:{visible[:100]}"
 
     token = _wait_for_recaptcha(sb)
     if not token:
         return "FAIL:no_recaptcha_token"
 
     try:
-        sb.type("input[name='username']", username)
-        sb.type("input[name='password']", password)
-        time.sleep(0.4)
-        sb.click("button[name='create']")
+        filled = sb.execute_script(
+            "var i=document.querySelector(\"input[name='serverid']\");"
+            "var f=i?i.form:null; if(!f){return false;}"
+            "var u=f.querySelector(\"input[name='username']\");"
+            "var p=f.querySelector(\"input[name='password']\");"
+            "if(!u||!p){return false;}"
+            "u.value=arguments[0]; p.value=arguments[1];"
+            "var b=f.querySelector(\"button[name='create'],button[type='submit'],input[type='submit']\");"
+            "if(b){b.click();}else{f.submit();}"
+            "return true;",
+            username,
+            password,
+        )
+        if not filled:
+            sb.type("input[name='username']", username)
+            sb.type("input[name='password']", password)
+            time.sleep(0.4)
+            sb.click("button[name='create']")
     except Exception as exc:
         return f"FAIL:fill_submit_error:{str(exc)[:100]}"
-    time.sleep(2.5)
+    time.sleep(3.0)
     try:
         result_html = sb.get_page_source() or ""
     except Exception as exc:
@@ -223,7 +251,7 @@ def create_account(sb, server: dict, username: str, password: str) -> str:
         return "FAIL:server_error:" + text[:180]
     if "success" in lower or username.lower() in lower:
         return "OK"
-    return "UNKNOWN:" + text[:200]
+    return "UNKNOWN:" + cur_url + ":" + text[:200]
 
 
 def download_config(session: requests.Session, server: dict) -> tuple[str, str]:
