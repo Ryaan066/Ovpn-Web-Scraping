@@ -72,15 +72,20 @@ def _generate_creds() -> tuple[str, str]:
 
 def _click_recaptcha_widget(sb) -> bool:
     iframe = None
-    for selector in ("iframe[src*='recaptcha']", "iframe[title*='reCAPTCHA']", "iframe"):
+    for selector in ("iframe[title*='reCAPTCHA']", "iframe[src*='recaptcha']", "iframe"):
         try:
-            iframe = sb.driver.find_element("css selector", selector)
-            break
+            for cand in sb.driver.find_elements("css selector", selector):
+                iframe = cand
+                break
+            if iframe is not None:
+                break
         except Exception:
             iframe = None
     if iframe is None:
         return False
     try:
+        sb.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", iframe)
+        time.sleep(0.3)
         rect = iframe.rect
         box_x = int(rect["x"] + 28)
         box_y = int(rect["y"] + 30)
@@ -88,10 +93,19 @@ def _click_recaptcha_widget(sb) -> bool:
         box_x = box_y = 0
     try:
         sb.driver.switch_to.frame(iframe)
-        sb.driver.execute_script(
-            "var e=document.querySelector('#recaptcha-anchor,.recaptcha-checkbox-border,[role=checkbox],body');"
-            "if(e){e.click();}"
-        )
+        anchor = None
+        for sel in ("#recaptcha-anchor", ".recaptcha-checkbox-border", "[role=checkbox]"):
+            try:
+                anchor = sb.driver.find_element("css selector", sel)
+                if anchor:
+                    break
+            except Exception:
+                anchor = None
+        if anchor is not None:
+            try:
+                anchor.click()
+            except Exception:
+                sb.driver.execute_script("arguments[0].click();", anchor)
         sb.driver.switch_to.parent_frame()
     except Exception:
         try:
@@ -108,21 +122,6 @@ def _click_recaptcha_widget(sb) -> bool:
             except Exception:
                 break
     return True
-
-
-def _gui_click_captcha(sb) -> bool:
-    for method_name in ("uc_gui_click_captcha", "uc_gui_click_cf"):
-        method = getattr(sb, method_name, None)
-        if method is None:
-            method = getattr(sb.driver, method_name, None)
-        if method is None:
-            continue
-        try:
-            method()
-            return True
-        except Exception:
-            continue
-    return False
 
 
 def _recaptcha_state(sb) -> str:
@@ -149,10 +148,10 @@ def _wait_for_recaptcha(sb, timeout_sec: float = 30.0) -> str:
         if token:
             return token
         elapsed = time.monotonic() - started
-        if elapsed >= 3.0 and clicks < 3 and (int(elapsed) % 6 == 3 or clicks == 0):
-            if clicks == 0 or not _gui_click_captcha(sb):
-                _click_recaptcha_widget(sb)
+        if clicks < 3 and (elapsed >= 2.5 if clicks == 0 else int(elapsed) % 7 == 0):
+            _click_recaptcha_widget(sb)
             clicks += 1
+            print(f"TCPVPN provision: recaptcha click #{clicks} ({_recaptcha_state(sb)})", flush=True)
         time.sleep(0.5)
     print("TCPVPN provision: recaptcha state: " + _recaptcha_state(sb))
     return ""
@@ -372,7 +371,7 @@ def main() -> int:
     ok = 0
     failed = 0
     hit_limit = False
-    with SB(uc=True, xvfb=True, locale="en") as sb:
+    with SB(uc=True, xvfb=True, locale="en", ad_block=True, page_load_strategy="eager", maximize=True) as sb:
         sb.driver.get(BASE_URL + "/")
         time.sleep(1.0)
         login_site(sb, site_user, site_pass)
